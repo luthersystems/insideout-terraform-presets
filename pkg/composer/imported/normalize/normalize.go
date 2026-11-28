@@ -227,9 +227,10 @@ const lambdaPlaceholderFile = imported.LambdaPlaceholderFilename
 // lambdaIgnoreChanges is the set of attributes lifecycle.ignore_changes
 // must cover so a real `terraform apply` against this stack will not try
 // to re-upload code or churn checksum-derived attrs the operator never
-// edits. It is the shared canonical list — the composer's imported.tf
-// emitter pins the identical set (see imported.LambdaCodeAttrs).
-var lambdaIgnoreChanges = imported.LambdaCodeAttrs
+// edits, plus publish, which the provider never reads back (#967). It is
+// the shared canonical list — the composer's imported.tf emitter pins the
+// identical set (see imported.LambdaIgnoreChangesAttrs).
+var lambdaIgnoreChanges = imported.LambdaIgnoreChangesAttrs
 
 // fixupLambdaSource is the per-block implementation of the Lambda
 // post-cleanup contract documented on applyResourceTypeFixups. The block

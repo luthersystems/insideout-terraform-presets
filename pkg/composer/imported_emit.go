@@ -707,7 +707,9 @@ func writeOpaqueAttr(body *hclwrite.Body, name string, v any) error {
 // generated.tf, but the composer re-emits imported.tf from the IR — and
 // the IR does not carry meta-blocks — so the emitter must re-add it.
 var importedLifecycleIgnoreChanges = map[string][]string{
-	"aws_lambda_function": imported.LambdaCodeAttrs,
+	// It also pins publish, which the provider never reads back, so an
+	// import plans `publish: null -> false` without the pin (#967).
+	"aws_lambda_function": imported.LambdaIgnoreChangesAttrs,
 	// aws_key_pair: public_key is unrecoverable from the API (EC2 never
 	// returns key material) and is ForceNew — pinning it under
 	// ignore_changes keeps the placeholder from force-replacing the
@@ -762,7 +764,7 @@ func appendImportedLifecycle(body []byte, tfType string) []byte {
 // path; this is the SDK-enrich-path parity.
 //
 // The placeholder is always paired with the
-// `lifecycle { ignore_changes = LambdaCodeAttrs }` block that
+// `lifecycle { ignore_changes = LambdaIgnoreChangesAttrs }` block that
 // appendImportedLifecycle adds for aws_lambda_function, so terraform
 // never reads the nonexistent file nor re-uploads it over the live
 // function's code (#652).
