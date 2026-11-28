@@ -1626,7 +1626,7 @@ aws_lambda_function	logging_config.log_group	Wiring	Reliability	SummaryVisible	R
 aws_lambda_function	logging_config.system_log_level	Tuning		SummaryVisible	ChatSafe		
 aws_lambda_function	memory_size	Tuning	Performance	SummaryVisible	ChatSafe		
 aws_lambda_function	package_type	Tuning		UIVisible	Never		AlwaysReplace
-aws_lambda_function	publish	Tuning		SummaryVisible	ChatSafe		
+aws_lambda_function	publish	Tuning		SummaryVisible	Never		
 aws_lambda_function	qualified_arn	Identity		SummaryVisible	Never		
 aws_lambda_function	qualified_invoke_arn	Identity		SummaryVisible	Never		
 aws_lambda_function	replace_security_groups_on_destroy	Tuning	Reliability	SummaryVisible	ChatSafe		

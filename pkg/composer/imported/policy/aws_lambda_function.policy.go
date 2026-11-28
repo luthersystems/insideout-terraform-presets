@@ -204,7 +204,12 @@ var awsLambdaFunctionPolicy = Map{
 		DriftSemantic: DriftSemanticExact,
 	},
 	"publish": {
-		Role: RoleTuning, Visibility: VisibilitySummaryVisible, Edit: EditChatSafe,
+		// Never editable: the provider never reads publish back, so every
+		// imported Lambda pins it under ignore_changes
+		// (imported.LambdaNonRefreshableAttrs, #967). Terraform would
+		// ignore an edit, so offering one would promise a change that never
+		// happens (same as the default NACL rule sets).
+		Role: RoleTuning, Visibility: VisibilitySummaryVisible, Edit: EditNever,
 		DriftSemantic: DriftSemanticExact,
 	},
 	"description": {
