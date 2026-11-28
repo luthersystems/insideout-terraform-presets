@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/luthersystems/insideout-terraform-presets/cmd/insideout-import/depchase"
@@ -202,5 +203,47 @@ func TestRun_WritesGraphJSONWithoutEdges(t *testing.T) {
 	}
 	if !hasDebugArtifact(result, graphJSONFile) {
 		t.Errorf("graph.json is not listed in the result's debug artifacts: %+v", result.Artifacts.Debug)
+	}
+}
+
+// badPlanJSONRunner is a terraform runner whose `terraform show -json`
+// output is valid JSON (so it redacts and is written as tfplan.json) but
+// names a plan format tfjson rejects, so Run returns from inside the final
+// plan loop when job.DecodeTerraformPlan fails.
+type badPlanJSONRunner struct{ fakeTerraformRunner }
+
+func (badPlanJSONRunner) ShowPlanJSON(context.Context, string, string) ([]byte, error) {
+	return []byte(`{"format_version":"99.0","terraform_version":"1.13.0"}`), nil
+}
+
+// TestRun_WritesGraphJSONWhenFinalPlanFails pins that graph.json is written
+// next to imported.json, right after the chase. A run that returns from
+// inside the final plan loop (here: plan JSON that does not decode) must
+// still leave graph.json with the chase's lambda -> role edge, or the
+// output set holds imported.json with a pulled-in role and no edge for it.
+func TestRun_WritesGraphJSONWhenFinalPlanFails(t *testing.T) {
+	dir := t.TempDir()
+	_, err := Run(context.Background(), lambdaRoleRequest(), Options{
+		OutputDir:  dir,
+		Discoverer: lambdaRoleDiscoverer{},
+		deps: deps{
+			runGenconfig: lambdaRoleGenconfig,
+			runDriftfix:  fakeDriftfix,
+			runDepChase:  depchase.Run,
+			tf:           badPlanJSONRunner{},
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "decode terraform plan JSON") {
+		t.Fatalf("Run error = %v; want the in-loop decode terraform plan JSON error", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, importedJSONFile)); statErr != nil {
+		t.Fatalf("imported.json not written before the plan failure: %v", statErr)
+	}
+	edges := map[depchase.GraphEdge]bool{}
+	for _, e := range readGraphJSON(t, dir) {
+		edges[e] = true
+	}
+	if !edges[depchase.GraphEdge{From: edgeTestLambdaAddr, To: edgeTestRoleAddr}] {
+		t.Errorf("graph.json has no lambda -> role edge after a final plan failure; edges=%v", edges)
 	}
 }
