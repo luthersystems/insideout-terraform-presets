@@ -299,10 +299,18 @@ func Run(ctx context.Context, req job.Request, opts Options) (job.Result, error)
 		fpErr = fmt.Errorf("reverse-import: final plan did not converge after %d iteration(s)", maxFinalPlanIterations)
 	}
 
+	// Always write graph.json, as [] when the chase recorded no edge or did
+	// not run (#968). A file that exists on only some runs is one the job
+	// runner cannot declare as an output: ui-core skipped it, so it never
+	// reached reliable, whose reverse-closure-check then found no edge for a
+	// dependency the chase did adopt. cmd/insideout-import discover already
+	// writes graph.json on every run for the same reason.
+	edges := []depchase.GraphEdge{}
 	if dcRes != nil && len(dcRes.Edges) > 0 {
-		if err := writeJSON(filepath.Join(opts.OutputDir, graphJSONFile), dcRes.Edges); err != nil {
-			return result, err
-		}
+		edges = dcRes.Edges
+	}
+	if err := writeJSON(filepath.Join(opts.OutputDir, graphJSONFile), edges); err != nil {
+		return result, err
 	}
 	// depchase warnings are folded into result.Diagnostics right after the
 	// chase phase (success AND error paths, F5) — not here — so they survive a
@@ -413,7 +421,7 @@ func Run(ctx context.Context, req job.Request, opts Options) (job.Result, error)
 	if err := writeJSON(planSummaryPath, result.PlanSummary); err != nil {
 		return result, err
 	}
-	if err := populateArtifacts(&result, opts.OutputDir, gcRes.GeneratedPath, dcRes); err != nil {
+	if err := populateArtifacts(&result, opts.OutputDir, gcRes.GeneratedPath); err != nil {
 		return result, err
 	}
 	// Surface the genconfig skip manifest as an artifact when present so
@@ -567,7 +575,7 @@ func runFinalPlanJSON(ctx context.Context, opts Options, planPath, validateJSONP
 	return planJSON, validateJSON, nil
 }
 
-func populateArtifacts(result *job.Result, outputDir, generatedPath string, dcRes *depchase.Result) error {
+func populateArtifacts(result *job.Result, outputDir, generatedPath string) error {
 	if err := addArtifact(&result.Artifacts.ImportedJSON, filepath.Join(outputDir, importedJSONFile), "application/json"); err != nil {
 		return err
 	}
@@ -607,15 +615,13 @@ func populateArtifacts(result *job.Result, outputDir, generatedPath string, dcRe
 		}
 		result.Artifacts.Debug = append(result.Artifacts.Debug, *a)
 	}
-	if dcRes != nil {
-		graphPath := filepath.Join(outputDir, graphJSONFile)
-		if _, err := os.Stat(graphPath); err == nil {
-			a, err := artifact(graphPath, "application/json")
-			if err != nil {
-				return err
-			}
-			result.Artifacts.Debug = append(result.Artifacts.Debug, *a)
+	graphPath := filepath.Join(outputDir, graphJSONFile)
+	if _, err := os.Stat(graphPath); err == nil {
+		a, err := artifact(graphPath, "application/json")
+		if err != nil {
+			return err
 		}
+		result.Artifacts.Debug = append(result.Artifacts.Debug, *a)
 	}
 	return nil
 }
