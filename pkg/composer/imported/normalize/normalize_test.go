@@ -9,7 +9,7 @@ import (
 	"github.com/luthersystems/insideout-terraform-presets/pkg/composer/imported"
 )
 
-// TestLambdaIgnoreChangesUsesCanonicalList pins imported.LambdaCodeAttrs'
+// TestLambdaIgnoreChangesUsesCanonicalList pins imported.LambdaIgnoreChangesAttrs'
 // contract: the genconfig fixup and the composer's imported.tf emitter
 // must pin the identical lifecycle.ignore_changes set, or a Lambda
 // import breaks (#652). They cannot drift only because both read the
@@ -17,9 +17,43 @@ import (
 // is caught by this test.
 func TestLambdaIgnoreChangesUsesCanonicalList(t *testing.T) {
 	t.Parallel()
-	if !reflect.DeepEqual(lambdaIgnoreChanges, imported.LambdaCodeAttrs) {
-		t.Errorf("genconfig lambdaIgnoreChanges %v must equal the shared imported.LambdaCodeAttrs %v",
-			lambdaIgnoreChanges, imported.LambdaCodeAttrs)
+	if !reflect.DeepEqual(lambdaIgnoreChanges, imported.LambdaIgnoreChangesAttrs) {
+		t.Errorf("genconfig lambdaIgnoreChanges %v must equal the shared imported.LambdaIgnoreChangesAttrs %v",
+			lambdaIgnoreChanges, imported.LambdaIgnoreChangesAttrs)
+	}
+}
+
+// TestFixupLambda_PinsPublish pins #967 (b) on the genconfig path:
+// generate-config-out emits `publish = null` for an imported Lambda, and
+// the provider plans `publish: null -> false` because its import never
+// sets publish in state. The fixup must pin publish under
+// ignore_changes; rewriting the null to false would not help, since the
+// plan diffs against the null in state, not the config.
+func TestFixupLambda_PinsPublish(t *testing.T) {
+	t.Parallel()
+	in := []byte(`resource "aws_lambda_function" "fn" {
+  function_name = "alpha"
+  role          = "arn:aws:iam::123456789012:role/r"
+  handler       = "index.handler"
+  runtime       = "python3.12"
+  publish       = null
+  publish_to    = null
+}
+`)
+	out, err := applyResourceTypeFixups(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(out)
+	m := regexp.MustCompile(`ignore_changes\s*=\s*\[([^\]]*)\]`).FindStringSubmatch(got)
+	if m == nil {
+		t.Fatalf("lifecycle.ignore_changes not added\n--- got ---\n%s", got)
+	}
+	if !regexp.MustCompile(`\bpublish\b`).MatchString(m[1]) {
+		t.Errorf("ignore_changes must pin publish\n--- got ---\n%s", got)
+	}
+	if regexp.MustCompile(`\bpublish_to\b`).MatchString(m[1]) {
+		t.Errorf("publish_to has no provider default, so null plans clean; it must not be pinned\n--- got ---\n%s", got)
 	}
 }
 

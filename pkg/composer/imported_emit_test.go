@@ -233,8 +233,8 @@ func TestEmitImportedTF_LambdaIgnoreChanges(t *testing.T) {
 	tuple, ok := ic.Expr.(*hclsyntax.TupleConsExpr)
 	require.True(t, ok, "ignore_changes must be a list")
 	// Assert the exact attribute identities against a literal — not
-	// against imported.LambdaCodeAttrs, which the production emitter
-	// also reads (that would be tautological). Pinning the wrong six
+	// against imported.LambdaIgnoreChangesAttrs, which the production emitter
+	// also reads (that would be tautological). Pinning the wrong seven
 	// attributes re-introduces the #652 "apply overwrites real code"
 	// failure while keeping the count correct.
 	var got []string
@@ -244,9 +244,64 @@ func TestEmitImportedTF_LambdaIgnoreChanges(t *testing.T) {
 		got = append(got, trav.Traversal.RootName())
 	}
 	sort.Strings(got)
-	want := []string{"filename", "image_uri", "s3_bucket", "s3_key", "s3_object_version", "source_code_hash"}
+	want := []string{"filename", "image_uri", "publish", "s3_bucket", "s3_key", "s3_object_version", "source_code_hash"}
 	sort.Strings(want)
-	assert.Equal(t, want, got, "ignore_changes must pin exactly the Lambda code-source attributes")
+	assert.Equal(t, want, got, "ignore_changes must pin exactly the Lambda code-source attributes and publish")
+}
+
+// TestEmitImportedTF_LambdaPinsPublish pins #967 (b). `publish` is
+// Optional with provider Default false, and the AWS provider never reads
+// it back: its import leaves `publish` null in state (the provider's own
+// import tests list it under ImportStateVerifyIgnore). The SDKv2 diff then
+// plans `publish: null -> false` whatever the config says — `publish =
+// null`, `publish = false` or no attribute at all — so an imported Lambda
+// never planned clean (staging, mars v0.150.0, job ri-e01d8966-v545w).
+// Only lifecycle.ignore_changes, which Terraform core re-applies to a
+// legacy-SDK provider's planned state, keeps the import a no-op.
+func TestEmitImportedTF_LambdaPinsPublish(t *testing.T) {
+	t.Parallel()
+	attrs, err := json.Marshal(&generated.AWSLambdaFunction{
+		FunctionName: generated.LiteralOf("fn"),
+		Handler:      generated.LiteralOf("index.handler"),
+		Runtime:      generated.LiteralOf("python3.12"),
+		Role:         generated.LiteralOf("arn:aws:iam::123456789012:role/fn"),
+		PackageType:  generated.LiteralOf("Zip"),
+	})
+	require.NoError(t, err)
+	ir := imported.ImportedResource{
+		Identity: imported.ResourceIdentity{
+			Cloud:    "aws",
+			Type:     "aws_lambda_function",
+			Address:  "aws_lambda_function.fn",
+			ImportID: "fn",
+		},
+		Tier:  imported.TierImportedFlat,
+		Attrs: attrs,
+	}
+	out, _ := EmitImportedTF("aws", []imported.ImportedResource{ir}, EmitImportedOpts{})
+	require.NotNil(t, out)
+	s := string(out)
+	file, diags := hclsyntax.ParseConfig(out, "imported.tf", hcl.InitialPos)
+	require.Falsef(t, diags.HasErrors(), "imported.tf must parse: %s\n%s", diags.Error(), s)
+	var got []string
+	for _, blk := range file.Body.(*hclsyntax.Body).Blocks {
+		for _, sub := range blk.Body.Blocks {
+			if sub.Type != "lifecycle" {
+				continue
+			}
+			ic := sub.Body.Attributes["ignore_changes"]
+			require.NotNil(t, ic, "lifecycle must set ignore_changes")
+			tuple, ok := ic.Expr.(*hclsyntax.TupleConsExpr)
+			require.True(t, ok, "ignore_changes must be a list")
+			for _, e := range tuple.Exprs {
+				if trav, isTrav := e.(*hclsyntax.ScopeTraversalExpr); isTrav {
+					got = append(got, trav.Traversal.RootName())
+				}
+			}
+		}
+	}
+	assert.Containsf(t, got, "publish",
+		"an imported lambda must pin publish under ignore_changes, or the import plans publish: null -> false:\n%s", s)
 }
 
 // TestEmitImportedTF_LambdaTypedAttrsInjectsPlaceholderFilename pins the
