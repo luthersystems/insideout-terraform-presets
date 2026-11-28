@@ -202,6 +202,24 @@ func Run(ctx context.Context, req job.Request, opts Options) (job.Result, error)
 		return result, err
 	}
 
+	// Always write graph.json, as [] when the chase recorded no edge or did
+	// not run (#968). A file that exists on only some runs is one the job
+	// runner cannot declare as an output: ui-core skipped it, so it never
+	// reached reliable, whose reverse-closure-check then found no edge for a
+	// dependency the chase did adopt. cmd/insideout-import discover already
+	// writes graph.json on every run for the same reason.
+	//
+	// Write it here, next to imported.json and before the final plan loop,
+	// so a run that returns from inside the loop (an emit, plan decode or
+	// backfill error) still leaves both files.
+	edges := []depchase.GraphEdge{}
+	if dcRes != nil && len(dcRes.Edges) > 0 {
+		edges = dcRes.Edges
+	}
+	if err := writeJSON(filepath.Join(opts.OutputDir, graphJSONFile), edges); err != nil {
+		return result, err
+	}
+
 	emitOpts := composer.EmitImportedOpts{
 		ImportProjectID: opts.ImportProjectID,
 		ImportSessionID: opts.ImportSessionID,
@@ -299,19 +317,6 @@ func Run(ctx context.Context, req job.Request, opts Options) (job.Result, error)
 		fpErr = fmt.Errorf("reverse-import: final plan did not converge after %d iteration(s)", maxFinalPlanIterations)
 	}
 
-	// Always write graph.json, as [] when the chase recorded no edge or did
-	// not run (#968). A file that exists on only some runs is one the job
-	// runner cannot declare as an output: ui-core skipped it, so it never
-	// reached reliable, whose reverse-closure-check then found no edge for a
-	// dependency the chase did adopt. cmd/insideout-import discover already
-	// writes graph.json on every run for the same reason.
-	edges := []depchase.GraphEdge{}
-	if dcRes != nil && len(dcRes.Edges) > 0 {
-		edges = dcRes.Edges
-	}
-	if err := writeJSON(filepath.Join(opts.OutputDir, graphJSONFile), edges); err != nil {
-		return result, err
-	}
 	// depchase warnings are folded into result.Diagnostics right after the
 	// chase phase (success AND error paths, F5) — not here — so they survive a
 	// chase abort. See foldDepChaseWarnings.
