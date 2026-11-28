@@ -14,6 +14,7 @@ import (
 
 	"github.com/luthersystems/insideout-terraform-presets/pkg/composer/imported"
 	"github.com/luthersystems/insideout-terraform-presets/pkg/composer/imported/generated"
+	"github.com/luthersystems/insideout-terraform-presets/pkg/composer/imported/policy"
 )
 
 // hasAttr checks for an HCL attribute named `name` with `value` while
@@ -1420,4 +1421,21 @@ func TestEmitImportedTF_TypedDropsComputedAttrs(t *testing.T) {
 	// The computed-only `arn` must NOT appear as a resource argument.
 	assert.Falsef(t, hasAttr(t, s, "arn", `"arn:aws:s3:::io-uploads"`),
 		"computed-only `arn` leaked into the resource body — terraform plan would fail:\n%s", s)
+}
+
+// TestLambdaNonRefreshableAttrsAreNeverEditable pins the policy half of
+// #967 (b). Every attribute in imported.LambdaNonRefreshableAttrs is under
+// lifecycle.ignore_changes, so Terraform ignores an edit of it. Offering
+// the edit would promise a change that never happens, as for the default
+// NACL rule sets, so the policy must mark each one EditNever.
+func TestLambdaNonRefreshableAttrsAreNeverEditable(t *testing.T) {
+	t.Parallel()
+	m, ok := policy.Lookup("aws_lambda_function")
+	require.True(t, ok, "aws_lambda_function must have a curated policy")
+	for _, attr := range imported.LambdaNonRefreshableAttrs {
+		fp, ok := m[attr]
+		require.Truef(t, ok, "aws_lambda_function policy must curate %q", attr)
+		assert.Equalf(t, policy.EditNever, fp.Edit,
+			"%q is pinned under ignore_changes, so an edit is a silent no-op; it must be EditNever", attr)
+	}
 }
