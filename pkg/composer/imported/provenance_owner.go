@@ -10,7 +10,7 @@ import (
 
 // Provenance ownership reading (reliable#2230).
 //
-// A resource's InsideOut provenance claim can land in three placements, and
+// A resource's InsideOut provenance claim can land in two placements, and
 // each import leg populates a different one:
 //
 //   - ir.Attrs — the typed tag/label literal. PLAN-AUTHORITATIVE: the composer
@@ -18,15 +18,12 @@ import (
 //     next `terraform plan` will write. Populated by the Mars reverse-import
 //     backfill (pkg/reverseimport.BackfillImportedAttrsFromPlan) and by Cloud
 //     Control enrichment.
-//   - ir.Attributes — the opaque Phase-1 attribute bag (pre-typed
-//     intermediate).
 //   - ir.Identity.Tags — the LIVE cloud-side tag (AWS) / label (GCP) snapshot
 //     captured at discover time. The discover path populates ONLY this field
 //     (Attrs empty).
 //
 // Historically two divergent readers existed over disjoint subsets of these
-// fields — the composer's compose-time conflict guard read Attrs/Attributes
-// only, while reliable's picker/reverse-run guards read Identity.Tags only —
+// fields — the composer's compose-time conflict guard read Attrs only, while reliable's picker/reverse-run guards read Identity.Tags only —
 // so a cross-project claim was invisible at pick/plan time and surfaced only
 // at apply-compose (reliable session sess_v2_tunCkPopdiKK, import
 // irun_jFcsE0sgd8NH). ProvenanceOwner / ProvenanceOwnedByOther below are the
@@ -34,11 +31,11 @@ import (
 // canonical copy of the precedence rationale; the pkg/composer wrappers
 // cross-reference it.
 //
-// Precedence: Attrs → Attributes → Identity.Tags, with two deliberate
+// Precedence: Attrs → Identity.Tags, with two deliberate
 // restrictions on the live leg:
 //
 //  1. Identity.Tags is consulted ONLY for the literal discover-only shape
-//     (len(Attrs) == 0 AND len(Attributes) == 0). Once ANY desired state
+//     (len(Attrs) == 0). Once ANY desired state
 //     exists, the pipeline has already computed what the next plan writes,
 //     and a stale live tag must never shadow it — including the case where
 //     desired state deliberately REMOVES a marker (claim release).
@@ -271,33 +268,6 @@ func TagLiteralValues(tfType string, raw []byte, attrName string, keys ...string
 	return nil
 }
 
-// OpaqueTagValues reads attrs[attrName][key] for each requested key from the
-// Phase 1 opaque attribute bag. The result map contains only the keys found
-// with a string value; returns nil when attrs has no attrName map.
-func OpaqueTagValues(attrs map[string]any, attrName string, keys ...string) map[string]string {
-	raw, ok := attrs[attrName]
-	if !ok {
-		return nil
-	}
-	m, ok := raw.(map[string]any)
-	if !ok {
-		return nil
-	}
-	out := make(map[string]string, len(keys))
-	for _, key := range keys {
-		v, has := m[key]
-		if !has {
-			continue
-		}
-		s, ok := v.(string)
-		if !ok {
-			continue
-		}
-		out[key] = s
-	}
-	return out
-}
-
 // normalizedTagValue returns the value stored under any of the canonical
 // marker keys in a live cloud-side tag/label map, matching keys with
 // TrimSpace + case-insensitive comparison. This is the SAME key
@@ -334,8 +304,8 @@ func normalizedTagValue(tags map[string]string, canonical ...string) (string, bo
 // (previously divergent) field subset. See the package-level comment above
 // for the full layer/precedence contract; in short:
 //
-//   - Attrs, then Attributes, are read layer-coherently (project + session
-//     from the single first layer carrying the project marker), mirroring
+//   - Attrs is read layer-coherently (project + session from the same
+//     layer), mirroring
 //     the desired-state semantics of the compose-time conflict guard —
 //     including degenerate empty-string claim values, which the guard also
 //     surfaces. These legs are TaggableAttr-gated exactly like that guard:
@@ -344,7 +314,7 @@ func normalizedTagValue(tags map[string]string, canonical ...string) (string, bo
 //     a desired-state claim under), and the validator skips those types
 //     too, so the gate cannot change results relative to it.
 //   - Identity.Tags is consulted only for the discover-only shape
-//     (len(Attrs) == 0 and len(Attributes) == 0) and only for a FULL stamp:
+//     (len(Attrs) == 0) and only for a FULL stamp:
 //     InsideOutImported co-marker present (normalized key matching shared
 //     with HasInsideOutImportedMarker) and a non-empty project value, both
 //     clouds' key forms accepted. Live values are returned TrimSpace'd.
@@ -373,15 +343,8 @@ func ProvenanceOwner(ir ImportedResource) (project, session string, ok bool) {
 				}
 			}
 		}
-		if len(ir.Attributes) > 0 {
-			if vals := OpaqueTagValues(ir.Attributes, attrName, projectKey, sessionKey); vals != nil {
-				if p, found := vals[projectKey]; found {
-					return p, vals[sessionKey], true
-				}
-			}
-		}
 	}
-	if len(ir.Attrs) == 0 && len(ir.Attributes) == 0 {
+	if len(ir.Attrs) == 0 {
 		return liveProvenanceOwner(ir.Identity.Tags)
 	}
 	return "", "", false
@@ -460,12 +423,6 @@ func liveProvenanceOwner(tags map[string]string) (project, session string, ok bo
 //   - compose silently DROPS full-stamp live claims via DropUnimportable
 //     rather than conflicting on them — including on untaggable and
 //     service-managed types (see ProvenanceOwner's ungated live leg);
-//   - the validator reads project and session through two INDEPENDENT
-//     Attrs→Attributes fall-throughs while this decision is layer-coherent,
-//     so a split-layer placement (project in Attrs, session only in
-//     Attributes) is accepted as self by compose but flagged claimed here.
-//     No pipeline leg produces that shape (each leg writes its markers into
-//     one placement); the superset contract permits the extra flag.
 //
 // The invariant — anything compose would reject as a provenance conflict OR
 // silently drop as foreign-claimed is flagged here at pick time — is pinned
@@ -484,7 +441,7 @@ func ProvenanceOwnedByOther(ir ImportedResource, importSessionID string, ownProj
 	if !ok {
 		return "", false
 	}
-	live := len(ir.Attrs) == 0 && len(ir.Attributes) == 0
+	live := len(ir.Attrs) == 0
 	gcpLive := live && strings.EqualFold(strings.TrimSpace(ir.Identity.Cloud), "gcp")
 	equal := func(observed, ours string) bool {
 		if gcpLive {

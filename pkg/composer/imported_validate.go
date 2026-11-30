@@ -475,16 +475,15 @@ func ValidateProvenanceConflicts(cloud string, irs []imported.ImportedResource, 
 }
 
 // missingRequiredAttrs returns the sorted snake_case names of the
-// schema-Required attributes that are absent from ir's discovered
-// attribute bag. Returns nil when the type has no registered schema
-// (fail-open: the long tail of unregistered types runs the opaque-attr
-// fallback and the composer can't reason about their required set), when
+// schema-Required attributes that are absent from ir's typed Attrs.
+// Returns nil when the type has no registered schema (fail-open: the
+// composer can't reason about the required set of the long tail of
+// unregistered types), when
 // the type has no Required fields, or when every Required field is
 // present.
 //
 // "Present" means the key appears in the typed Attrs JSON object (the
-// post-discovery payload) OR — for the opaque-attr fallback path — in
-// ir.Attributes. A key whose value is JSON null still counts as present:
+// post-discovery payload). A key whose value is JSON null still counts as present:
 // the composer emits `attr = null`, which Terraform accepts as an
 // explicit value; the un-plannable case this guards against is the key
 // being absent entirely.
@@ -505,9 +504,6 @@ func missingRequiredAttrs(ir imported.ImportedResource) []string {
 				present[k] = true
 			}
 		}
-	}
-	for k := range ir.Attributes {
-		present[k] = true
 	}
 	var missing []string
 	for name, fs := range schema {

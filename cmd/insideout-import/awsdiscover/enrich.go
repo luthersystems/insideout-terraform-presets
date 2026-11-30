@@ -4,7 +4,7 @@
 // surface in cmd/insideout-import/gcpdiscover/enrich.go so the two clouds
 // expose a symmetric contract to the discover orchestrator. See that file's
 // doc-comment for the rationale (Stage 2b terraform-binary-free path,
-// ir.Attrs vs ir.Attributes, decision-#34 clean HCL, ErrEnrichClientUnavailable
+// why enrichers write ir.Attrs, decision-#34 clean HCL, ErrEnrichClientUnavailable
 // downgrade semantics).
 //
 // Bundle scope: aws_dynamodb_table lands first because its Layer 1 typed

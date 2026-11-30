@@ -104,15 +104,12 @@ const enrichServiceSlug = "gcp_sdk_enrich"
 // their runtime constraints; this is the terraform-binary-free path
 // that produces decision-#34-clean HCL via composer.EmitImportedTF.
 //
-// Why ir.Attrs not ir.Attributes: composer.EmitImportedTF's opaque
-// `Attributes` path (pkg/composer/imported_emit.go:236) routes
-// `map[string]any` through cty.ObjectVal, which emits an HCL `{ ... }`
-// literal — never a sub-block. For resources whose configurable
-// surface is dominated by nested blocks (storage_bucket has 12 such
-// blocks: versioning, lifecycle_rule, cors, encryption, ...) the
-// opaque path can't reach decision #34. The typed `Attrs` path
-// (imported_emit.go:218-228) calls generated.MarshalHCL which DOES
-// emit nested blocks correctly, so enrichers populate that.
+// Why ir.Attrs: composer.EmitImportedTF renders a resource body only
+// from the typed Attrs, through generated.MarshalHCL, which emits nested
+// blocks correctly. For resources whose configurable surface is dominated
+// by nested blocks (storage_bucket has 12 such blocks: versioning,
+// lifecycle_rule, cors, encryption, ...) that is what decision #34 needs,
+// so enrichers populate Attrs.
 //
 // Per-type enrichers map their cloud SDK response struct into the
 // matching pkg/composer/imported/generated.Google<Type> typed model

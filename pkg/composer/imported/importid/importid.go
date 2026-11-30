@@ -67,7 +67,6 @@ func terraformType(id imported.ResourceIdentity) string {
 func regionForImport(ir imported.ImportedResource) string {
 	for _, candidate := range []string{
 		typedLiteralString(ir.Attrs, "region"),
-		opaqueString(ir.Attributes["region"]),
 		mapString(ir.Identity.NativeIDs, "region"),
 		ir.Identity.Region,
 	} {
@@ -97,18 +96,6 @@ func typedLiteralString(raw json.RawMessage, key string) string {
 		return ""
 	}
 	return *value.Literal
-}
-
-func opaqueString(v any) string {
-	switch value := v.(type) {
-	case string:
-		return value
-	case map[string]any:
-		if literal, ok := value["literal"].(string); ok {
-			return literal
-		}
-	}
-	return ""
 }
 
 func mapString(m map[string]string, key string) string {

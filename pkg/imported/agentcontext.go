@@ -324,28 +324,24 @@ func renderInstanceLines(tfType string, instances []composerimported.ImportedRes
 	return lines
 }
 
-// decodeAttrs returns the attribute map used for policy projection.
-// Prefers ir.Attrs (the typed Layer-1 JSON payload) when present;
-// falls back to ir.Attributes (the Phase-1 opaque bag) so legacy
-// fixtures still project. Returns an empty map (not nil) when both
-// are absent so callers can pass it through unchecked.
+// decodeAttrs returns the attribute map used for policy projection,
+// decoded from ir.Attrs (the typed Layer-1 JSON payload). Returns an
+// empty map (not nil) when Attrs is absent so callers can pass it
+// through unchecked.
 //
-// A malformed Attrs payload is logged and degraded to the legacy
-// fallback rather than swallowed silently — production breakage in
-// the typed-payload writer should be visible to operators even
-// though the renderer keeps going.
+// A malformed Attrs payload is logged and degraded to an empty map
+// rather than swallowed silently — production breakage in the
+// typed-payload writer should be visible to operators even though the
+// renderer keeps going.
 func decodeAttrs(ir composerimported.ImportedResource) map[string]any {
 	if len(ir.Attrs) > 0 {
 		var typed map[string]any
 		if err := json.Unmarshal(ir.Attrs, &typed); err != nil {
-			log.Printf("[imported/agentctx] decodeAttrs unmarshal err address=%s type=%s: %v — falling back to legacy Attributes",
+			log.Printf("[imported/agentctx] decodeAttrs unmarshal err address=%s type=%s: %v",
 				ir.Identity.Address, ir.Identity.Type, err)
 		} else if typed != nil {
 			return typed
 		}
-	}
-	if ir.Attributes != nil {
-		return ir.Attributes
 	}
 	return map[string]any{}
 }

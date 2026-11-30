@@ -87,8 +87,7 @@ func gcpLabelTimestamp(t time.Time) string {
 
 // readProvenanceMarker reads the InsideOut provenance marker identified by
 // awsKey (AWS tag key) / gcpKey (GCP label key — GCP claims live in labels)
-// from ir's DESIRED STATE, preferring the typed Attrs over the opaque
-// Attributes bag.
+// from ir's DESIRED STATE, the typed Attrs.
 //
 // Deliberately NOT consulted here: ir.Identity.Tags, the live cloud-side
 // snapshot (reliable#2230 follow-up). The validator and injector this feeds
@@ -122,19 +121,12 @@ func readProvenanceMarker(ir imported.ImportedResource, awsKey, gcpKey string) (
 			}
 		}
 	}
-	if len(ir.Attributes) > 0 {
-		if vals := imported.OpaqueTagValues(ir.Attributes, attrName, key); vals != nil {
-			if v, found := vals[key]; found {
-				return v, true
-			}
-		}
-	}
 	return "", false
 }
 
 // existingProvenanceProject reads the InsideOutImportProject (AWS) or
-// insideout-import-project (GCP) value from ir's desired state (Attrs →
-// Attributes; see readProvenanceMarker for why Identity.Tags is out of
+// insideout-import-project (GCP) value from ir's desired state (Attrs;
+// see readProvenanceMarker for why Identity.Tags is out of
 // scope). Returns ("", false) when the resource does not advertise a prior
 // owner. Used by the validator (ValidateProvenanceConflicts) and the
 // injector (injectProvenance) to detect cross-session ownership conflicts.
@@ -422,14 +414,14 @@ func buildDiscoveredTagsExpression(cloud string, tags map[string]string, exclude
 
 // priorStampLayers collects each placement's marker values (presence
 // semantics: a key appears in a layer map iff that placement carries it),
-// in precedence order Attrs → Attributes → Identity.Tags. Unlike the
+// in precedence order Attrs → Identity.Tags. Unlike the
 // compose-time conflict reader, the live Identity.Tags leg here is
 // unconditional and needs no full-stamp co-marker: the preservation
 // predicate only ever fires when project AND session both match the CURRENT
 // pass (a self-stamp check), so a stale or bare foreign live marker can
 // never trigger it.
 //
-// Why all three placements (reliable#2230 review, F8b): the prior stamp
+// Why both placements (reliable#2230 review, F8b): the prior stamp
 // lands in different placements per leg — a Mars reverse-import leg
 // backfills it into typed Attrs (BackfillImportedAttrsFromPlan), while
 // post-apply re-discovery echoes it through Identity.Tags. Reading only
@@ -441,11 +433,6 @@ func priorStampLayers(ir *imported.ImportedResource, attrName, projectKey, sessi
 	var layers []map[string]string
 	if len(ir.Attrs) > 0 {
 		if vals := imported.TagLiteralValues(ir.Identity.Type, ir.Attrs, attrName, projectKey, sessionKey, importedAtKey); len(vals) > 0 {
-			layers = append(layers, vals)
-		}
-	}
-	if len(ir.Attributes) > 0 {
-		if vals := imported.OpaqueTagValues(ir.Attributes, attrName, projectKey, sessionKey, importedAtKey); len(vals) > 0 {
 			layers = append(layers, vals)
 		}
 	}
@@ -517,7 +504,7 @@ func qualifiedPriorImportedAt(layers []map[string]string, projectKey, sessionKey
 
 // preserveExistingImportedAt rewrites the InsideOutImportedAt entry's value
 // to the literal the resource already carries (via priorStampLayers /
-// qualifiedPriorImportedAt over typed Attrs, opaque Attributes, and the
+// qualifiedPriorImportedAt over typed Attrs and the
 // cloud-side Identity.Tags snapshot) when the resource was previously
 // imported under the same project+session. Returns the entries slice
 // unchanged when:

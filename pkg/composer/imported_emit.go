@@ -11,7 +11,6 @@ import (
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclwrite"
-	"github.com/zclconf/go-cty/cty"
 
 	"github.com/luthersystems/insideout-terraform-presets/pkg/composer/imported"
 	"github.com/luthersystems/insideout-terraform-presets/pkg/composer/imported/generated"
@@ -313,47 +312,46 @@ func classifyEmitMode(ir imported.ImportedResource) emitMode {
 const computedResourceIDAttr = "id"
 
 // emitImportedResourceBody returns the HCL body bytes (no surrounding
-// `resource "..." "..." { ... }` wrapper) for ir. Branches on whether the
-// carrier carries typed Attrs or only opaque Attributes.
+// `resource "..." "..." { ... }` wrapper) for ir, rendered from its typed
+// Attrs. A resource with no Attrs has an empty body.
 //
-// The `id` attribute is stripped from both paths: discovery (e.g. the
-// Cloud Control enricher) can land the computed `id` into the typed
-// Attrs / opaque Attributes bag, but `id` is never a legal resource
-// argument — it must only ever appear in the `import {}` block. Emitting
-// it produces the malformed-HCL "Invalid or unknown key" plan failure.
+// The `id` attribute is stripped: discovery (e.g. the Cloud Control
+// enricher) can land the computed `id` into the typed Attrs, but `id` is
+// never a legal resource argument — it must only ever appear in the
+// `import {}` block. Emitting it produces the malformed-HCL "Invalid or
+// unknown key" plan failure.
 //
 // Computed-only attributes (e.g. a resource's synthesized `arn`) are
-// likewise dropped from both paths: the opaque path filters them in
-// emitOpaqueAttrsBody, and the typed path passes the registered
-// <Type>Schema to generated.MarshalHCLConfigurable so the marshaler skips
-// any field whose FieldSchema is not Configurable(). An enricher may stamp
+// likewise dropped: the registered <Type>Schema goes to
+// generated.MarshalHCLConfigurable so the marshaler skips any field whose
+// FieldSchema is not Configurable(). An enricher may stamp
 // a computed value (e.g. the S3 enricher synthesizes ARN for identity
 // use); emitting it inside a `resource {}` block fails terraform plan with
 // "Value for unconfigurable attribute" (#669).
 func emitImportedResourceBody(ir imported.ImportedResource) ([]byte, error) {
-	if len(ir.Attrs) > 0 {
-		attrs, err := stripResourceIDAttr(ir.Attrs)
-		if err != nil {
-			return nil, fmt.Errorf("strip id from typed Attrs for %q: %w", ir.Identity.Type, err)
-		}
-		typed, err := generated.UnmarshalAttrs(ir.Identity.Type, attrs)
-		if err != nil {
-			return nil, fmt.Errorf("decode typed Attrs for %q: %w", ir.Identity.Type, err)
-		}
-		ensureLambdaPlaceholderSource(typed)
-		ensureKeyPairPlaceholder(typed)
-		// Pass the registered schema so computed-only attributes are
-		// dropped. Lookup returns a nil schema for unregistered types,
-		// which makes MarshalHCLConfigurable byte-identical to MarshalHCL.
-		_, schema, _ := generated.Lookup(ir.Identity.Type)
-		dropUneditedComputedNestedObjectAttrs(typed, schema, ir.FieldEdits)
-		body, err := generated.MarshalHCLConfigurable(typed, schema)
-		if err != nil {
-			return nil, fmt.Errorf("marshal typed body for %q: %w", ir.Identity.Type, err)
-		}
-		return body, nil
+	if len(ir.Attrs) == 0 {
+		return nil, nil
 	}
-	return emitOpaqueAttrsBody(ir)
+	attrs, err := stripResourceIDAttr(ir.Attrs)
+	if err != nil {
+		return nil, fmt.Errorf("strip id from typed Attrs for %q: %w", ir.Identity.Type, err)
+	}
+	typed, err := generated.UnmarshalAttrs(ir.Identity.Type, attrs)
+	if err != nil {
+		return nil, fmt.Errorf("decode typed Attrs for %q: %w", ir.Identity.Type, err)
+	}
+	ensureLambdaPlaceholderSource(typed)
+	ensureKeyPairPlaceholder(typed)
+	// Pass the registered schema so computed-only attributes are
+	// dropped. Lookup returns a nil schema for unregistered types,
+	// which makes MarshalHCLConfigurable byte-identical to MarshalHCL.
+	_, schema, _ := generated.Lookup(ir.Identity.Type)
+	dropUneditedComputedNestedObjectAttrs(typed, schema, ir.FieldEdits)
+	body, err := generated.MarshalHCLConfigurable(typed, schema)
+	if err != nil {
+		return nil, fmt.Errorf("marshal typed body for %q: %w", ir.Identity.Type, err)
+	}
+	return body, nil
 }
 
 // dropUneditedComputedNestedObjectAttrs nils every Optional+Computed
@@ -477,185 +475,9 @@ func stripResourceIDAttr(raw json.RawMessage) (json.RawMessage, error) {
 	return out, nil
 }
 
-// emitOpaqueAttrsBody renders ir.Attributes as HCL body. Skips computed-only
-// fields when a generated schema is registered for ir.Identity.Type;
-// otherwise emits every key (Phase 1 wire-compat fallback).
-func emitOpaqueAttrsBody(ir imported.ImportedResource) ([]byte, error) {
-	if len(ir.Attributes) == 0 {
-		return nil, nil
-	}
-	goType, schema, hasSchema := generated.Lookup(ir.Identity.Type)
-	var blockTypes map[string]reflect.Type
-	if hasSchema {
-		blockTypes = nestedBlockTypes(goType)
-	}
-
-	keys := make([]string, 0, len(ir.Attributes))
-	for k := range ir.Attributes {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-
-	f := hclwrite.NewEmptyFile()
-	body := f.Body()
-
-	for _, k := range keys {
-		// `id` is never a legal resource argument — it belongs in the
-		// `import {}` block only. Skip it in the opaque path too: the
-		// generated schema marks `id` Optional+Computed, so the
-		// Configurable() gate below would otherwise let it through.
-		if k == computedResourceIDAttr {
-			continue
-		}
-		if hasSchema {
-			if fs, ok := schema[k]; ok && !fs.Configurable() {
-				continue
-			}
-		}
-		v := ir.Attributes[k]
-		if elemType, isBlock := blockTypes[k]; isBlock {
-			ok, err := writeOpaqueBlocks(body, k, v, elemType)
-			if err != nil {
-				return nil, fmt.Errorf("block %q: %w", k, err)
-			}
-			if ok {
-				continue
-			}
-		}
-		// Same empty-collection rule as the typed path (#951). Without a
-		// schema there is no typed path to disagree with, so the value is
-		// written as before.
-		if hasSchema && isEmptyOpaqueCollection(v) && !generated.KeepEmptyCollection(schema, k) {
-			continue
-		}
-		if err := writeOpaqueAttr(body, k, v); err != nil {
-			return nil, fmt.Errorf("attr %q: %w", k, err)
-		}
-	}
-	return bytes.TrimRight(f.Bytes(), "\n"), nil
-}
-
-// tfFieldNames returns the tf tag names of a generated model struct. The
-// typed path decodes a block into that struct, so a key it does not name is
-// dropped there; the opaque path drops it too, or it would write an argument
-// terraform does not know.
-func tfFieldNames(t reflect.Type) map[string]bool {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t.Kind() != reflect.Struct {
-		return nil
-	}
-	out := map[string]bool{}
-	for i := 0; i < t.NumField(); i++ {
-		if name, _, _ := strings.Cut(t.Field(i).Tag.Get("tf"), ","); name != "" && name != "-" {
-			out[name] = true
-		}
-	}
-	return out
-}
-
-// nestedBlockTypes maps each nested-block name of a generated model struct
-// (fields tagged `,block` or `,blocks`) to its element struct type.
-func nestedBlockTypes(t reflect.Type) map[string]reflect.Type {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t.Kind() != reflect.Struct {
-		return nil
-	}
-	out := map[string]reflect.Type{}
-	for i := 0; i < t.NumField(); i++ {
-		parts := strings.Split(t.Field(i).Tag.Get("tf"), ",")
-		if parts[0] == "" || len(parts) < 2 || (parts[1] != "block" && parts[1] != "blocks") {
-			continue
-		}
-		elem := t.Field(i).Type
-		for elem.Kind() == reflect.Pointer || elem.Kind() == reflect.Slice {
-			elem = elem.Elem()
-		}
-		out[parts[0]] = elem
-	}
-	return out
-}
-
-// writeOpaqueBlocks writes an opaque value for a provider nested block as
-// HCL blocks. Discovery stores a block as a list of objects (or one
-// object), and writing that as `name = [{...}]` is invalid: terraform
-// rejects it with "Unsupported argument ... Did you mean to define a block
-// of type "name"?" (#942). An empty list writes no block, as on the typed
-// path. It returns false, writing nothing, for a value of any other shape,
-// which the caller then writes as an attribute as before.
-func writeOpaqueBlocks(body *hclwrite.Body, name string, v any, elemType reflect.Type) (bool, error) {
-	var elems []map[string]any
-	switch x := v.(type) {
-	case map[string]any:
-		elems = []map[string]any{x}
-	case []any:
-		for _, it := range x {
-			if it == nil {
-				// A null element is no block; writing the list as an
-				// attribute instead would be invalid HCL (#942).
-				continue
-			}
-			m, ok := it.(map[string]any)
-			if !ok {
-				return false, nil
-			}
-			elems = append(elems, m)
-		}
-	default:
-		return false, nil
-	}
-	for _, m := range elems {
-		if err := writeOpaqueBlockBody(body.AppendNewBlock(name, nil).Body(), m, elemType); err != nil {
-			return true, err
-		}
-	}
-	return true, nil
-}
-
-// writeOpaqueBlockBody writes the contents of one nested block. It follows
-// the typed marshaler inside blocks, which has no per-field schema there:
-// a key the element struct does not name is dropped, nested blocks recurse
-// (an empty object is one empty block, as at the top level), and a null or
-// empty collection attribute is left out (null and absent mean the same to
-// terraform).
-func writeOpaqueBlockBody(body *hclwrite.Body, m map[string]any, t reflect.Type) error {
-	blockTypes := nestedBlockTypes(t)
-	known := tfFieldNames(t)
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		v := m[k]
-		if v == nil || (known != nil && !known[k]) {
-			continue
-		}
-		if elemType, isBlock := blockTypes[k]; isBlock {
-			ok, err := writeOpaqueBlocks(body, k, v, elemType)
-			if err != nil {
-				return fmt.Errorf("block %q: %w", k, err)
-			}
-			if ok {
-				continue
-			}
-		}
-		if isEmptyOpaqueCollection(v) {
-			continue
-		}
-		if err := writeOpaqueAttr(body, k, v); err != nil {
-			return fmt.Errorf("attr %q: %w", k, err)
-		}
-	}
-	return nil
-}
-
-// isEmptyOpaqueCollection reports whether v is an empty list or map in the
-// shapes toCty accepts.
-func isEmptyOpaqueCollection(v any) bool {
+// isEmptyPlainCollection reports whether v is an empty list or map in the
+// plain form importedDesiredAttrs returns.
+func isEmptyPlainCollection(v any) bool {
 	switch x := v.(type) {
 	case []any:
 		return len(x) == 0
@@ -665,29 +487,6 @@ func isEmptyOpaqueCollection(v any) bool {
 		return len(x) == 0
 	}
 	return false
-}
-
-// writeOpaqueAttr emits one attribute. RawExpr values pass through as raw
-// tokens; everything else converts via toCty.
-func writeOpaqueAttr(body *hclwrite.Body, name string, v any) error {
-	if re, ok := v.(RawExpr); ok {
-		toks, ok := extractExprTokens(name, re.Expr)
-		if !ok {
-			return fmt.Errorf("could not tokenize raw expression %q", re.Expr)
-		}
-		body.SetAttributeRaw(name, toks)
-		return nil
-	}
-	if v == nil {
-		body.SetAttributeValue(name, cty.NullVal(cty.DynamicPseudoType))
-		return nil
-	}
-	cv, err := toCty(v)
-	if err != nil {
-		return err
-	}
-	body.SetAttributeValue(name, cv)
-	return nil
 }
 
 // wrapResourceBlock builds `resource "<type>" "<label>" { provider = <alias>;
@@ -871,7 +670,7 @@ func providerAliasFor(cloud string) string {
 // `google-beta.imported` so the import / plan steps invoke the same
 // provider that originally created them. The decision is keyed off the
 // typed registry's recorded provider source — types that aren't
-// registered (the long tail still using the opaque-attr fallback) fall
+// registered (the long tail with no typed model) fall
 // back to the cloud's default alias, preserving historical behavior.
 //
 // awsRegions is the sorted set of distinct AWS regions in the emitted
