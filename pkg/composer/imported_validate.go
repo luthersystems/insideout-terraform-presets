@@ -1,6 +1,7 @@
 package composer
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -232,6 +233,10 @@ func PartitionDanglingParentIssues(issues []ValidationIssue) (fatal []Validation
 // ValidateImportedEmitReadiness.
 const CodeImportedLegacyAttributes = "imported_legacy_attributes"
 
+// CodeImportedNoDesiredState flags an emit-eligible resource with no typed
+// desired state to emit. See ValidateImportedEmitReadiness.
+const CodeImportedNoDesiredState = "imported_no_desired_state"
+
 // ValidateImportedEmitReadiness runs the emit-time-only checks on irs:
 // checks that are meaningful only once discovery has finished and the
 // composer is about to render `/imported.tf`. Unlike
@@ -259,6 +264,11 @@ const CodeImportedLegacyAttributes = "imported_legacy_attributes"
 //     ImportedResource.HasLegacyAttributesOnly). The row's values were not
 //     read, so its resource block would be empty; the row must be
 //     backfilled into typed Attrs or re-imported.
+//   - imported_no_desired_state (CodeImportedNoDesiredState) — an
+//     emit-eligible resource has empty Attrs, or its type has no typed
+//     model, so the emitter has no desired state to write and its resource
+//     block would be empty or would fail to render. Not raised for a row
+//     already flagged imported_legacy_attributes.
 //
 // The check is skipped for resources flagged by ValidateImportedResources
 // for the wrong / unsupported cloud (they are not emitted into this
@@ -297,6 +307,15 @@ func ValidateImportedEmitReadiness(cloud string, irs []imported.ImportedResource
 					"imported %s %q is stored with the legacy \"attributes\" key and no typed \"attrs\"; the row predates typed Attrs (#921), so its desired state was not read and its resource block would be empty",
 					ir.Identity.Type, ir.Identity.Address),
 				Suggestion: "backfill the row into typed Attrs (reliable: insideout-devtools import attrs-backfill) or re-import the resource",
+			})
+		} else if reason := noDesiredStateReason(ir); reason != "" {
+			issues = append(issues, ValidationIssue{
+				Field: importedField(ir, i),
+				Value: ir.Identity.Type,
+				Code:  CodeImportedNoDesiredState,
+				Reason: fmt.Sprintf("imported %s %q has no desired state to emit: %s",
+					ir.Identity.Type, ir.Identity.Address, reason),
+				Suggestion: "re-run discovery so the resource gets typed Attrs, or remove it from the import set if its type is not supported",
 			})
 		}
 		if missing := missingRequiredAttrs(ir); len(missing) > 0 {
@@ -494,6 +513,18 @@ func ValidateProvenanceConflicts(cloud string, irs []imported.ImportedResource, 
 	}
 
 	return issues
+}
+
+// noDesiredStateReason says why ir has no typed desired state for the
+// emitter, or returns "" when it has one.
+func noDesiredStateReason(ir imported.ImportedResource) string {
+	if _, _, ok := generated.Lookup(ir.Identity.Type); !ok {
+		return "its type has no typed model"
+	}
+	if t := bytes.TrimSpace(ir.Attrs); len(t) == 0 || string(t) == "null" || string(t) == "{}" {
+		return "its typed Attrs are empty"
+	}
+	return ""
 }
 
 // missingRequiredAttrs returns the sorted snake_case names of the

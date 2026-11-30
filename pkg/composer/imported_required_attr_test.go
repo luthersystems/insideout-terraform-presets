@@ -217,3 +217,40 @@ func TestValidateImportedEmitReadiness_LegacyAttributesOnly(t *testing.T) {
 		})
 	}
 }
+
+// TestValidateImportedEmitReadiness_NoDesiredState pins that an
+// emit-eligible resource with empty Attrs, or of a type with no typed
+// model, is flagged instead of failing open, and that a removal-pending
+// resource (no resource body) and one with Attrs are not.
+func TestValidateImportedEmitReadiness_NoDesiredState(t *testing.T) {
+	t.Parallel()
+	mk := func(tfType, attrs string) imported.ImportedResource {
+		return imported.ImportedResource{
+			Identity: imported.ResourceIdentity{Cloud: "aws", Type: tfType, Address: tfType + ".r", ImportID: "r"},
+			Tier:     imported.TierImportedFlat,
+			Attrs:    []byte(attrs),
+		}
+	}
+	removed := mk("aws_sqs_queue", "")
+	removed.Tier = imported.TierImportedMissing
+	removed.Remediation = imported.ActionRemoveFromInsideOut
+	cases := []struct {
+		name string
+		ir   imported.ImportedResource
+		want int
+	}{
+		{"empty attrs", mk("aws_sqs_queue", ""), 1},
+		{"null attrs", mk("aws_sqs_queue", "null"), 1},
+		{"empty object", mk("aws_sqs_queue", "{}"), 1},
+		{"no typed model", mk("aws_totally_made_up_type", `{"name":{"literal":"r"}}`), 1},
+		{"typed attrs", mk("aws_sqs_queue", `{"name":{"literal":"r"}}`), 0},
+		{"removed block", removed, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			issues := ValidateImportedEmitReadiness("aws", []imported.ImportedResource{tc.ir})
+			assert.Equal(t, tc.want, countCode(issues, CodeImportedNoDesiredState), "issues: %v", issueCodes(issues))
+		})
+	}
+}
