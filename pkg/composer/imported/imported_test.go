@@ -356,9 +356,10 @@ func mustRoundTripIdenticalResource(t *testing.T, v ImportedResource) ImportedRe
 
 // TestImportedResource_LegacyAttributesOnly pins the decode contract after
 // #921 removed the untyped Attributes field. A stored row that still carries
-// an "attributes" key decodes without error and the key is dropped; a row
-// whose desired state is only in that key (no "attrs") is marked so compose
-// can flag it instead of emitting an empty resource block.
+// an "attributes" key decodes without error and its bytes are kept, unread,
+// in LegacyAttributes; a row whose desired state is only in that key (no
+// "attrs") is marked so compose can flag it instead of emitting an empty
+// resource block. A re-encoded row keeps the bytes and the mark.
 func TestImportedResource_LegacyAttributesOnly(t *testing.T) {
 	t.Parallel()
 	const id = `"identity": {"cloud": "aws", "type": "aws_sqs_queue", "address": "aws_sqs_queue.orders"}`
@@ -373,6 +374,7 @@ func TestImportedResource_LegacyAttributesOnly(t *testing.T) {
 		{"attributes and attrs", `{` + id + `, "attributes": {"name": "legacy"}, "attrs": ` + attrs + `}`, false},
 		{"attrs only", `{` + id + `, "attrs": ` + attrs + `}`, false},
 		{"empty attributes", `{` + id + `, "attributes": {}}`, false},
+		{"scalar attributes", `{` + id + `, "attributes": "x"}`, false},
 		{"null attributes", `{` + id + `, "attributes": null, "attrs": ` + attrs + `}`, false},
 		{"neither", `{` + id + `}`, false},
 	}
@@ -386,12 +388,27 @@ func TestImportedResource_LegacyAttributesOnly(t *testing.T) {
 
 			b, err := json.Marshal(got)
 			require.NoError(t, err)
-			assert.NotContains(t, string(b), `"attributes"`, "a re-encoded row must not carry the removed key")
 			var again ImportedResource
 			require.NoError(t, json.Unmarshal(b, &again))
-			assert.False(t, again.HasLegacyAttributesOnly(), "the mark is decode-only and does not survive a round trip")
+			assert.Equal(t, tc.wantLegacy, again.HasLegacyAttributesOnly(), "the mark survives a round trip")
 		})
 	}
+}
+
+// TestImportedResource_EmbeddedDecodeKeepsOuterFields pins that decoding a
+// struct that embeds ImportedResource still fills the outer struct's own
+// fields. A custom UnmarshalJSON on ImportedResource would be promoted to
+// the outer struct and drop them (reliable's ImportedEntry embeds it).
+func TestImportedResource_EmbeddedDecodeKeepsOuterFields(t *testing.T) {
+	t.Parallel()
+	var got struct {
+		ImportedResource
+		RemovalPending bool `json:"removal_pending"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(`{"identity":{"address":"a.b"},"attributes":{"k":"v"},"removal_pending":true}`), &got))
+	assert.True(t, got.RemovalPending)
+	assert.Equal(t, "a.b", got.Identity.Address)
+	assert.True(t, got.HasLegacyAttributesOnly())
 }
 
 // TestImportedResource_DecodeResetsLegacyMark pins that decoding a
