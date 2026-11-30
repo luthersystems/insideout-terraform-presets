@@ -1,6 +1,7 @@
 package composer
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/luthersystems/insideout-terraform-presets/pkg/composer/imported"
@@ -176,4 +177,43 @@ func TestMissingRequiredAttrs_UnregisteredTypeFailOpen(t *testing.T) {
 	}
 	assert.Nil(t, missingRequiredAttrs(ir),
 		"unregistered type must fail-open (nil missing list)")
+}
+
+// TestValidateImportedEmitReadiness_LegacyAttributesOnly pins that a row
+// stored before #921 with only the legacy "attributes" key is flagged at
+// compose time instead of being emitted with an empty body, and that a row
+// with typed "attrs" (with or without the legacy key) is not.
+func TestValidateImportedEmitReadiness_LegacyAttributesOnly(t *testing.T) {
+	t.Parallel()
+	const id = `"identity":{"cloud":"aws","type":"aws_sqs_queue","address":"aws_sqs_queue.q","import_id":"https://sqs/q"},"tier":"ImportedFlat"`
+	decode := func(t *testing.T, doc string) imported.ImportedResource {
+		t.Helper()
+		var ir imported.ImportedResource
+		require.NoError(t, json.Unmarshal([]byte(doc), &ir))
+		return ir
+	}
+	t.Run("legacy only is flagged", func(t *testing.T) {
+		t.Parallel()
+		ir := decode(t, `{`+id+`,"attributes":{"name":"q"}}`)
+		require.True(t, ir.HasLegacyAttributesOnly())
+		issues := ValidateImportedEmitReadiness("aws", []imported.ImportedResource{ir})
+		require.Equal(t, 1, countCode(issues, CodeImportedLegacyAttributes), "issues: %v", issueCodes(issues))
+		for _, is := range issues {
+			if is.Code == CodeImportedLegacyAttributes {
+				assert.Equal(t, "imported.aws_sqs_queue.q", is.Field)
+				assert.Contains(t, is.Suggestion, "attrs-backfill")
+			}
+		}
+	})
+	for name, doc := range map[string]string{
+		"attributes and attrs": `{` + id + `,"attributes":{"name":"q"},"attrs":{"name":{"literal":"q"}}}`,
+		"attrs only":           `{` + id + `,"attrs":{"name":{"literal":"q"}}}`,
+	} {
+		t.Run(name+" is not flagged", func(t *testing.T) {
+			t.Parallel()
+			ir := decode(t, doc)
+			issues := ValidateImportedEmitReadiness("aws", []imported.ImportedResource{ir})
+			assert.Equal(t, 0, countCode(issues, CodeImportedLegacyAttributes), "issues: %v", issueCodes(issues))
+		})
+	}
 }

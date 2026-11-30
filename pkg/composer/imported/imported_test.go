@@ -354,46 +354,53 @@ func mustRoundTripIdenticalResource(t *testing.T, v ImportedResource) ImportedRe
 	return got
 }
 
-// TestImportedResource_LegacyAttributesKeyIgnored pins the decode contract
-// after #921 removed the untyped Attributes field: a stored payload that
-// still carries an "attributes" key decodes without error, the key is
-// dropped, and Attrs is what the payload says. Rows persisted before the
-// removal must keep loading.
-func TestImportedResource_LegacyAttributesKeyIgnored(t *testing.T) {
+// TestImportedResource_LegacyAttributesOnly pins the decode contract after
+// #921 removed the untyped Attributes field. A stored row that still carries
+// an "attributes" key decodes without error and the key is dropped; a row
+// whose desired state is only in that key (no "attrs") is marked so compose
+// can flag it instead of emitting an empty resource block.
+func TestImportedResource_LegacyAttributesOnly(t *testing.T) {
 	t.Parallel()
+	const id = `"identity": {"cloud": "aws", "type": "aws_sqs_queue", "address": "aws_sqs_queue.orders"}`
 	const attrs = `{"name":{"literal":"orders"}}`
-	for name, doc := range map[string]string{
-		"attributes and attrs": `{
-			"identity": {"cloud": "aws", "type": "aws_sqs_queue", "address": "aws_sqs_queue.orders"},
-			"tier": "ImportedFlat",
-			"attributes": {"name": "legacy", "visibility_timeout_seconds": 30, "tags": {"k": "v"}},
-			"attrs": ` + attrs + `
-		}`,
-		"attributes only": `{
-			"identity": {"cloud": "aws", "type": "aws_sqs_queue", "address": "aws_sqs_queue.orders"},
-			"attributes": {"name": "legacy"}
-		}`,
-		"null attributes": `{
-			"identity": {"cloud": "aws", "type": "aws_sqs_queue", "address": "aws_sqs_queue.orders"},
-			"attributes": null,
-			"attrs": ` + attrs + `
-		}`,
-	} {
-		t.Run(name, func(t *testing.T) {
+	cases := []struct {
+		name       string
+		doc        string
+		wantLegacy bool
+	}{
+		{"attributes only", `{` + id + `, "attributes": {"name": "legacy", "tags": {"k": "v"}}}`, true},
+		{"attributes and null attrs", `{` + id + `, "attributes": {"name": "legacy"}, "attrs": null}`, true},
+		{"attributes and attrs", `{` + id + `, "attributes": {"name": "legacy"}, "attrs": ` + attrs + `}`, false},
+		{"attrs only", `{` + id + `, "attrs": ` + attrs + `}`, false},
+		{"empty attributes", `{` + id + `, "attributes": {}}`, false},
+		{"null attributes", `{` + id + `, "attributes": null, "attrs": ` + attrs + `}`, false},
+		{"neither", `{` + id + `}`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var got ImportedResource
-			require.NoError(t, json.Unmarshal([]byte(doc), &got))
+			require.NoError(t, json.Unmarshal([]byte(tc.doc), &got))
 			assert.Equal(t, "aws_sqs_queue.orders", got.Identity.Address)
-			var raw map[string]json.RawMessage
-			require.NoError(t, json.Unmarshal([]byte(doc), &raw))
-			if want, ok := raw["attrs"]; ok {
-				assert.JSONEq(t, string(want), string(got.Attrs))
-			} else {
-				assert.Empty(t, got.Attrs)
-			}
+			assert.Equal(t, tc.wantLegacy, got.HasLegacyAttributesOnly())
+
 			b, err := json.Marshal(got)
 			require.NoError(t, err)
 			assert.NotContains(t, string(b), `"attributes"`, "a re-encoded row must not carry the removed key")
+			var again ImportedResource
+			require.NoError(t, json.Unmarshal(b, &again))
+			assert.False(t, again.HasLegacyAttributesOnly(), "the mark is decode-only and does not survive a round trip")
 		})
 	}
+}
+
+// TestImportedResource_DecodeResetsLegacyMark pins that decoding a
+// regular row into a value that held a legacy row clears the mark.
+func TestImportedResource_DecodeResetsLegacyMark(t *testing.T) {
+	t.Parallel()
+	var r ImportedResource
+	require.NoError(t, json.Unmarshal([]byte(`{"attributes":{"name":"x"}}`), &r))
+	require.True(t, r.HasLegacyAttributesOnly())
+	require.NoError(t, json.Unmarshal([]byte(`{"attrs":{"name":{"literal":"x"}}}`), &r))
+	assert.False(t, r.HasLegacyAttributesOnly())
 }

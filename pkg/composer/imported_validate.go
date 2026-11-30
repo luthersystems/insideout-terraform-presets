@@ -227,6 +227,11 @@ func PartitionDanglingParentIssues(issues []ValidationIssue) (fatal []Validation
 	return fatal, dangling
 }
 
+// CodeImportedLegacyAttributes flags an emit-eligible resource stored with
+// only the legacy "attributes" key removed in #921. See
+// ValidateImportedEmitReadiness.
+const CodeImportedLegacyAttributes = "imported_legacy_attributes"
+
 // ValidateImportedEmitReadiness runs the emit-time-only checks on irs:
 // checks that are meaningful only once discovery has finished and the
 // composer is about to render `/imported.tf`. Unlike
@@ -248,6 +253,12 @@ func PartitionDanglingParentIssues(issues []ValidationIssue) (fatal []Validation
 //     leaving Attrs empty) would otherwise emit a partial block that
 //     fails plan with an opaque "Missing required argument". This surfaces
 //     it with the exact missing keys at compose time instead.
+//   - imported_legacy_attributes (CodeImportedLegacyAttributes) — an
+//     emit-eligible resource was decoded from a row that carries its
+//     desired state only in the "attributes" key removed in #921 (see
+//     ImportedResource.HasLegacyAttributesOnly). The row's values were not
+//     read, so its resource block would be empty; the row must be
+//     backfilled into typed Attrs or re-imported.
 //
 // The check is skipped for resources flagged by ValidateImportedResources
 // for the wrong / unsupported cloud (they are not emitted into this
@@ -276,6 +287,17 @@ func ValidateImportedEmitReadiness(cloud string, irs []imported.ImportedResource
 		mode := classifyEmitMode(ir)
 		if mode != emitModeResourceImport && mode != emitModeResourceOnly {
 			continue
+		}
+		if ir.HasLegacyAttributesOnly() {
+			issues = append(issues, ValidationIssue{
+				Field: importedField(ir, i),
+				Value: ir.Identity.Type,
+				Code:  CodeImportedLegacyAttributes,
+				Reason: fmt.Sprintf(
+					"imported %s %q is stored with the legacy \"attributes\" key and no typed \"attrs\"; the row predates typed Attrs (#921), so its desired state was not read and its resource block would be empty",
+					ir.Identity.Type, ir.Identity.Address),
+				Suggestion: "backfill the row into typed Attrs (reliable: insideout-devtools import attrs-backfill) or re-import the resource",
+			})
 		}
 		if missing := missingRequiredAttrs(ir); len(missing) > 0 {
 			issues = append(issues, ValidationIssue{

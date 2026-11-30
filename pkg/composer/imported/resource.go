@@ -1,6 +1,7 @@
 package imported
 
 import (
+	"bytes"
 	"encoding/json"
 	"time"
 )
@@ -12,8 +13,10 @@ import (
 //
 // The desired provider state is in Attrs. The deprecated untyped
 // Attributes map was removed in
-// luthersystems/insideout-terraform-presets#921; a stored row that still has
-// an "attributes" key decodes with that key ignored.
+// luthersystems/insideout-terraform-presets#921. A stored row that still has
+// an "attributes" key decodes with that key ignored; when the row has no
+// "attrs", HasLegacyAttributesOnly reports it so compose can flag the row
+// instead of emitting it with no desired state.
 type ImportedResource struct {
 	// Identity carries the immutable Terraform address and cloud-side
 	// correlation identifiers.
@@ -83,6 +86,40 @@ type ImportedResource struct {
 	// (pkg/imported/snapshot): an omitempty pointer round-trips through the
 	// versioned "resources" array via encoding/json without a version bump.
 	PulledInBy *PulledInBy `json:"pulled_in_by,omitempty"`
+
+	// legacyAttributesOnly is set by UnmarshalJSON when the input had a
+	// non-empty "attributes" object and no "attrs". It is not serialized.
+	legacyAttributesOnly bool
+}
+
+// UnmarshalJSON decodes the resource and notes a row written before #921
+// that carries its desired state only in the removed "attributes" key. The
+// key itself is dropped, so a marshal round trip does not write it back.
+func (r *ImportedResource) UnmarshalJSON(b []byte) error {
+	type plain ImportedResource
+	aux := struct {
+		*plain
+		Attributes json.RawMessage `json:"attributes"`
+	}{plain: (*plain)(r)}
+	if err := json.Unmarshal(b, &aux); err != nil {
+		return err
+	}
+	r.legacyAttributesOnly = false
+	if len(r.Attrs) == 0 || string(bytes.TrimSpace(r.Attrs)) == "null" {
+		var legacy map[string]json.RawMessage
+		if json.Unmarshal(aux.Attributes, &legacy) == nil && len(legacy) > 0 {
+			r.legacyAttributesOnly = true
+		}
+	}
+	return nil
+}
+
+// HasLegacyAttributesOnly reports whether the resource was decoded from a
+// row that has a non-empty legacy "attributes" object and no "attrs". Such
+// a row predates typed Attrs (#921): its desired state was not decoded and
+// it must be backfilled or re-imported before it can be emitted.
+func (r ImportedResource) HasLegacyAttributesOnly() bool {
+	return r.legacyAttributesOnly
 }
 
 // PulledInBy is the provenance stamp for an auto-included imported resource —
