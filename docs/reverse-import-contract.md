@@ -104,25 +104,24 @@ so the tooltip flows through (no reliable code change needed — it consumes
 - **`lifecycle { ignore_changes = [egress, ingress, subnet_ids] }`** is
   injected by `normalize.fixupDefaultNetworkACLIgnoreRules` on every compose.
   We adopt the default NACL for provenance tagging **without managing or
-  destroying its rules**. Rows stored with only scalar `Attributes` emit no
-  `egress`/`ingress` blocks, so without the pin Terraform would plan to
-  **delete** the live allow-all rules. Rows with typed `Attrs` emit the
-  blocks, and the pin stays for the same safety reason. `subnet_ids` is
+  destroying its rules**. Rows once stored with only the untyped
+  `Attributes` map (removed in #921) emitted no `egress`/`ingress` blocks,
+  so without the pin Terraform would have planned to **delete** the live
+  allow-all rules. Typed `Attrs` emit the blocks, and the pin stays for the
+  same safety reason. `subnet_ids` is
   pinned because the stored list goes stale when a custom NACL takes a
   subnet, and applying it would move the subnet back onto the default NACL.
 - **Typed model (#947).** `aws_default_network_acl` has a generated typed
   model (`pkg/composer/imported/generated/aws_default_network_acl.gen.go`),
   listed in `awsCodegenOnlyTypes`: discovery never lists the type on its
-  own, it only re-types. So stored rows can carry typed `Attrs`, a legacy
-  `Attributes` map converts to `Attrs` (`reverseimport.WrapPlanAttrValue`
-  plus `generated.UnmarshalAttrs`), and the typed emit path writes
+  own, it only re-types. So stored rows carry typed `Attrs`, and the typed
+  emit path writes
   `ingress` / `egress` as nested blocks. The ACL is named by
   `default_network_acl_id`; `vpc_id` is computed. The `ignore_changes`
   fixup above still applies, so the policy marks the rule sets and
   `subnet_ids` as never editable.
 
-> See §5: the scalar-only emission is a general limitation, not specific to
-> default NACLs — they're just the case where it currently bites.
+> See §5 for how `imported.tf` is rendered.
 
 ---
 
@@ -192,15 +191,12 @@ limitation does not apply).
 
 ## 5. Known limitations / invariants for future work
 
-- **`imported.tf` is scalar-only.** It is rendered from each resource's
-  extracted scalar attributes (`composer.EmitImportedTF`); **nested HCL blocks
-  are not extracted**, so they are lost in the final `imported.tf` even when
-  the genconfig scratch `generated.tf` captured them correctly. This is
-  usually harmless (Optional+Computed blocks plan as no-ops when omitted) but
-  bites resources whose nested blocks are load-bearing — currently
-  `aws_default_network_acl` (worked around with `ignore_changes`). The general
-  fix is to extract + re-emit nested blocks; until then, new such cases need a
-  targeted fixup.
+- **`imported.tf` is rendered from typed `Attrs` only.** `composer.EmitImportedTF`
+  writes each resource body from its typed model, nested blocks included. A
+  resource with no `Attrs` gets an empty body. Before #921 a row with only
+  the untyped `Attributes` map emitted its scalar attributes and lost its
+  nested blocks, which is why `aws_default_network_acl` carries an
+  `ignore_changes` pin; that map is removed.
 - **Two orchestrators.** The `discover` CLI runs discovery + genconfig +
   drift-fix + dep-chase and stops at `imported.json` (no final plan). The
   production path is **`reverseimport.Run`** (used by the Mars

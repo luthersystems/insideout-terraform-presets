@@ -115,7 +115,7 @@ insideout-import discover \
 
 - `Tier = "TierImportedFlat"`, `Source = "importer"`.
 - `Identity.{Cloud, Type, Address, ImportID, NameHint, ProviderSource, AccountID, Region, NativeIDs}` populated.
-- `Attributes` populated from the cleaned `generated.tf` (Stage 2b). With `--no-hcl`, `Attributes` is empty (Stage 2a-only behavior).
+- `Attrs` (typed) populated from the cleaned `generated.tf` (Stage 2b). With `--no-hcl`, `Attrs` is empty (Stage 2a-only behavior). A type with no typed model gets no desired state; the untyped `Attributes` map was removed in #921.
 
 Stage 2b also writes `<output-dir>/genconfig/`:
 
