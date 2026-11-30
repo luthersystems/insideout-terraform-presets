@@ -201,7 +201,7 @@ func TestValidateImportedEmitReadiness_LegacyAttributesOnly(t *testing.T) {
 		for _, is := range issues {
 			if is.Code == CodeImportedLegacyAttributes {
 				assert.Equal(t, "imported.aws_sqs_queue.q", is.Field)
-				assert.Contains(t, is.Suggestion, "attrs-backfill")
+				assert.Contains(t, is.Suggestion, "re-import")
 			}
 		}
 	})

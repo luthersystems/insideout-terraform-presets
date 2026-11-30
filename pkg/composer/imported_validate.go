@@ -262,8 +262,8 @@ const CodeImportedNoDesiredState = "imported_no_desired_state"
 //     emit-eligible resource was decoded from a row that carries its
 //     desired state only in the "attributes" key removed in #921 (see
 //     ImportedResource.HasLegacyAttributesOnly). The row's values were not
-//     read, so its resource block would be empty; the row must be
-//     backfilled into typed Attrs or re-imported.
+//     read, so its resource block would be empty; the resource must be
+//     re-imported.
 //   - imported_no_desired_state (CodeImportedNoDesiredState) — an
 //     emit-eligible resource has empty Attrs, or its type has no typed
 //     model, so the emitter has no desired state to write and its resource
@@ -306,7 +306,7 @@ func ValidateImportedEmitReadiness(cloud string, irs []imported.ImportedResource
 				Reason: fmt.Sprintf(
 					"imported %s %q is stored with the legacy \"attributes\" key and no typed \"attrs\"; the row predates typed Attrs (#921), so its desired state was not read and its resource block would be empty",
 					ir.Identity.Type, ir.Identity.Address),
-				Suggestion: "backfill the row into typed Attrs (reliable: insideout-devtools import attrs-backfill) or re-import the resource",
+				Suggestion: "re-import the resource so its desired state is stored as typed Attrs",
 			})
 		} else if reason := noDesiredStateReason(ir); reason != "" {
 			issues = append(issues, ValidationIssue{
