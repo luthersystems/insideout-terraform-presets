@@ -177,8 +177,7 @@ func TestEmitImportedTF_TypedGCP(t *testing.T) {
 
 // TestEmitImportedTF_TypedRoutingForAllGCPTypes pins that every type
 // registered in the typed-Attrs generated registry actually round-
-// trips through the typed emit branch (not the opaque fallback in
-// emitOpaqueAttrsBody). Drives an empty-but-valid Attrs payload
+// trips through the typed emit branch. Drives an empty-but-valid Attrs payload
 // through the emitter and asserts the resource block appears in the
 // output — which is only possible if generated.UnmarshalAttrs +
 // MarshalHCL succeeded. If the type's struct registration were broken
@@ -205,11 +204,11 @@ func TestEmitImportedTF_LambdaIgnoreChanges(t *testing.T) {
 			ImportID: "fn",
 		},
 		Tier: imported.TierImportedFlat,
-		Attributes: map[string]any{
+		Attrs: typedAttrs("aws_lambda_function", map[string]any{
 			"function_name": "fn",
 			"role":          "arn:aws:iam::123456789012:role/fn",
 			"filename":      "lambda_placeholder.zip",
-		},
+		}),
 	}
 	out, _ := EmitImportedTF("aws", []imported.ImportedResource{ir}, EmitImportedOpts{})
 	require.NotNil(t, out)
@@ -651,7 +650,7 @@ func TestEmitImportedTF_TypedRoutingForAllGCPTypes(t *testing.T) {
 	}
 }
 
-func TestEmitImportedTF_OpaqueAttributes(t *testing.T) {
+func TestEmitImportedTF_TypedAttributes(t *testing.T) {
 	t.Parallel()
 	// aws_dynamodb_table is a registered type; schema lookup applies, so
 	// computed-only fields are filtered. arn is computed; name is optional.
@@ -663,14 +662,14 @@ func TestEmitImportedTF_OpaqueAttributes(t *testing.T) {
 			ImportID: "users",
 		},
 		Tier: imported.TierImportedFlat,
-		Attributes: map[string]any{
+		Attrs: typedAttrs("aws_dynamodb_table", map[string]any{
 			"name":     "users",
 			"hash_key": "id",
 			"arn":      "arn:aws:dynamodb:us-east-1:123:table/users", // computed-only, must be filtered
 			"tags": map[string]any{
 				"Project": "demo",
 			},
-		},
+		}),
 	}
 	out, _ := EmitImportedTF("aws", []imported.ImportedResource{ir}, EmitImportedOpts{})
 	s := string(out)
@@ -687,7 +686,7 @@ func TestEmitImportedTF_OpaqueAttributes(t *testing.T) {
 		"computed-only fields must be skipped when a schema is registered; got:\n%s", s)
 }
 
-func TestEmitImportedTF_OpaqueWithRawExpr(t *testing.T) {
+func TestEmitImportedTF_TypedWithRawExpr(t *testing.T) {
 	t.Parallel()
 	ir := imported.ImportedResource{
 		Identity: imported.ResourceIdentity{
@@ -697,10 +696,10 @@ func TestEmitImportedTF_OpaqueWithRawExpr(t *testing.T) {
 			ImportID: "https://sqs.us-east-1.amazonaws.com/123/dlq",
 		},
 		Tier: imported.TierImportedFlat,
-		Attributes: map[string]any{
+		Attrs: typedAttrs("aws_sqs_queue", map[string]any{
 			"name":              "dlq",
 			"kms_master_key_id": RawExpr{Expr: "aws_kms_key.queues.arn"},
-		},
+		}),
 	}
 	out, _ := EmitImportedTF("aws", []imported.ImportedResource{ir}, EmitImportedOpts{})
 	s := string(out)
@@ -751,7 +750,7 @@ func TestEmitImportedTF_MissingRemediations(t *testing.T) {
 			},
 			Tier:        imported.TierImportedMissing,
 			Remediation: action,
-			Attributes:  map[string]any{"name": "legacy"},
+			Attrs:       typedAttrs("aws_sqs_queue", map[string]any{"name": "legacy"}),
 		}
 	}
 
@@ -1054,40 +1053,11 @@ func TestEmitImportedTF_TypedDecodeFailureDropsRecord(t *testing.T) {
 	assert.True(t, used["aws"])
 }
 
-// TestEmitImportedTF_OpaqueRawExprMalformedDropsRecord pins that a malformed
-// RawExpr (one that extractExprTokens cannot tokenize) drops the resource
-// from the output rather than emitting broken HCL.
-func TestEmitImportedTF_OpaqueRawExprMalformedDropsRecord(t *testing.T) {
-	t.Parallel()
-	good := imported.ImportedResource{
-		Identity: imported.ResourceIdentity{
-			Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.ok", ImportID: "ok",
-		},
-		Tier:       imported.TierImportedFlat,
-		Attributes: map[string]any{"name": "ok"},
-	}
-	bad := imported.ImportedResource{
-		Identity: imported.ResourceIdentity{
-			Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.bad", ImportID: "bad",
-		},
-		Tier: imported.TierImportedFlat,
-		Attributes: map[string]any{
-			"kms_master_key_id": RawExpr{Expr: "1 +"}, // unterminated expression
-		},
-	}
-	out, _ := EmitImportedTF("aws", []imported.ImportedResource{good, bad}, EmitImportedOpts{})
-	s := string(out)
-	assert.Contains(t, s, `resource "aws_sqs_queue" "ok"`)
-	assert.NotContains(t, s, "aws_sqs_queue.bad",
-		"resource with malformed RawExpr must be dropped, not partially emitted")
-}
-
-// TestEmitImportedTF_OpaqueValueTypes exercises the toCty conversion paths
-// hit by the opaque-attributes branch — ensures lists, numbers, bools, nil,
-// and nested maps all serialize and the document remains parseable HCL. A
+// TestEmitImportedTF_TypedValueTypes ensures numbers, bools, nil and
+// nested maps in typed Attrs all serialize and the document remains parseable HCL. A
 // regression in any single branch surfaces here rather than only in some
 // downstream consumer's edge case.
-func TestEmitImportedTF_OpaqueValueTypes(t *testing.T) {
+func TestEmitImportedTF_TypedValueTypes(t *testing.T) {
 	t.Parallel()
 	// aws_sqs_queue is registered, so computed-only fields would be
 	// filtered. Use only configurable attributes.
@@ -1096,7 +1066,7 @@ func TestEmitImportedTF_OpaqueValueTypes(t *testing.T) {
 			Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.varied", ImportID: "v",
 		},
 		Tier: imported.TierImportedFlat,
-		Attributes: map[string]any{
+		Attrs: typedAttrs("aws_sqs_queue", map[string]any{
 			"name":                       "varied",
 			"fifo_queue":                 true,        // bool
 			"delay_seconds":              int64(45),   // int
@@ -1106,7 +1076,7 @@ func TestEmitImportedTF_OpaqueValueTypes(t *testing.T) {
 				"Project": "demo",
 				"Owner":   "ops",
 			},
-		},
+		}),
 	}
 	out, _ := EmitImportedTF("aws", []imported.ImportedResource{ir}, EmitImportedOpts{})
 	s := string(out)
@@ -1120,11 +1090,11 @@ func TestEmitImportedTF_OpaqueValueTypes(t *testing.T) {
 
 	// Document still parses.
 	_, diags := hclsyntax.ParseConfig(out, "imported.tf", hcl.InitialPos)
-	require.False(t, diags.HasErrors(), "varied opaque attrs must parse: %s", diags.Error())
+	require.False(t, diags.HasErrors(), "varied typed attrs must parse: %s", diags.Error())
 }
 
 // TestEmitImportedTF_EmptyAttrsEmitsBareResource pins behaviour for a Flat
-// resource with no Attrs and no Attributes: it still gets a resource block
+// resource with no Attrs: it still gets a resource block
 // (provider attribute only) and a paired import block. The validator
 // surfaces no error because Identity is otherwise complete.
 func TestEmitImportedTF_EmptyAttrsEmitsBareResource(t *testing.T) {
@@ -1159,9 +1129,9 @@ func TestEmitImportedTF_SectionOrdering(t *testing.T) {
 		},
 		// Standard imported.
 		{
-			Identity:   imported.ResourceIdentity{Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.live", ImportID: "l"},
-			Tier:       imported.TierImportedFlat,
-			Attributes: map[string]any{"name": "live"},
+			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.live", ImportID: "l"},
+			Tier:     imported.TierImportedFlat,
+			Attrs:    typedAttrs("aws_sqs_queue", map[string]any{"name": "live"}),
 		},
 	}
 	out, _ := EmitImportedTF("aws", irs, EmitImportedOpts{})
@@ -1323,37 +1293,6 @@ func TestEmitImportedTF_NoIDArgInResourceBlock(t *testing.T) {
 	// Whole document must parse as valid HCL.
 	_, diags := hclsyntax.ParseConfig(out, "imported.tf", hcl.InitialPos)
 	require.False(t, diags.HasErrors(), "imported.tf must parse: %s", diags.Error())
-}
-
-// TestEmitImportedTF_NoIDArgOpaquePath asserts the opaque-attr fallback
-// path (ir.Attributes instead of typed ir.Attrs) also strips `id`. The
-// generated schema marks `id` Optional+Computed, so the
-// FieldSchema.Configurable() gate alone would let it through.
-func TestEmitImportedTF_NoIDArgOpaquePath(t *testing.T) {
-	t.Parallel()
-	ir := imported.ImportedResource{
-		Identity: imported.ResourceIdentity{
-			Cloud:    "aws",
-			Type:     "aws_cloudwatch_log_group",
-			Address:  "aws_cloudwatch_log_group.opaque",
-			ImportID: "/aws/lambda/opaque",
-		},
-		Tier: imported.TierImportedFlat,
-		Attributes: map[string]any{
-			"id":                "/aws/lambda/opaque",
-			"name":              "/aws/lambda/opaque",
-			"retention_in_days": 14,
-		},
-	}
-	out, _ := EmitImportedTF("aws", []imported.ImportedResource{ir}, EmitImportedOpts{})
-	require.NotNil(t, out)
-	s := string(out)
-	block := extractResourceBlock(t, s, "aws_cloudwatch_log_group", "opaque")
-	idArg := regexp.MustCompile(`(?m)^\s*id\s*=`)
-	assert.False(t, idArg.MatchString(block),
-		"opaque path must not emit an `id` argument:\n%s", block)
-	assert.True(t, hasAttr(t, block, "name", `"/aws/lambda/opaque"`),
-		"name must survive in opaque path:\n%s", block)
 }
 
 // TestEmitImportedTF_IAMPolicyCarriesPolicy locks bug 2: the composed

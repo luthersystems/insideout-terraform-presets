@@ -90,17 +90,6 @@ func (fx provCloudFixture) attrsJSON(t *testing.T, markers map[string]string) []
 	return raw
 }
 
-// attributesBag builds an opaque Attributes bag carrying markers under the
-// fixture's tags/labels attribute.
-func (fx provCloudFixture) attributesBag(t *testing.T, markers map[string]string) map[string]any {
-	t.Helper()
-	inner := map[string]any{}
-	for k, v := range markers {
-		inner[k] = v
-	}
-	return map[string]any{"name": "n", fx.attrName(t): inner}
-}
-
 // fullLiveStamp is a well-formed live claim: project + session + the
 // InsideOutImported co-marker, as the stamper's apply leaves them on the
 // cloud resource.
@@ -131,18 +120,9 @@ func TestProvenanceOwner_ClaimPlacements(t *testing.T) {
 			assert.Equal(t, wantProject, project)
 			assert.Equal(t, fx.session, session)
 		})
-		t.Run(fx.cloud+"/attributes", func(t *testing.T) {
-			t.Parallel()
-			ir := fx.ir()
-			ir.Attributes = fx.attributesBag(t, markers)
-			project, session, ok := ProvenanceOwner(ir)
-			require.True(t, ok)
-			assert.Equal(t, wantProject, project)
-			assert.Equal(t, fx.session, session)
-		})
 		t.Run(fx.cloud+"/live-full-stamp", func(t *testing.T) {
 			t.Parallel()
-			ir := fx.ir() // discover-only shape: Attrs and Attributes empty
+			ir := fx.ir() // discover-only shape: Attrs empty
 			ir.Identity.Tags = fx.fullLiveStamp(wantProject, fx.session)
 			project, session, ok := ProvenanceOwner(ir)
 			require.True(t, ok, "full-stamp discover-only claim must be readable (reliable#2230)")
@@ -159,27 +139,6 @@ func TestProvenanceOwner_LayerRules(t *testing.T) {
 		t.Run(fx.cloud, func(t *testing.T) {
 			t.Parallel()
 
-			t.Run("attrs beats attributes", func(t *testing.T) {
-				t.Parallel()
-				ir := fx.ir()
-				ir.Attrs = fx.attrsJSON(t, map[string]string{fx.projectKey: "io-from-attrs", fx.sessionKey: "sess-attrs"})
-				ir.Attributes = fx.attributesBag(t, map[string]string{fx.projectKey: "io-from-attributes", fx.sessionKey: "sess-attributes"})
-				project, session, ok := ProvenanceOwner(ir)
-				require.True(t, ok)
-				assert.Equal(t, "io-from-attrs", project, "typed Attrs is plan-authoritative")
-				assert.Equal(t, "sess-attrs", session)
-			})
-
-			t.Run("attributes read when attrs has no marker", func(t *testing.T) {
-				t.Parallel()
-				ir := fx.ir()
-				ir.Attrs = fx.attrsJSON(t, nil) // tags/labels map present, no project marker
-				ir.Attributes = fx.attributesBag(t, map[string]string{fx.projectKey: "io-from-attributes"})
-				project, _, ok := ProvenanceOwner(ir)
-				require.True(t, ok)
-				assert.Equal(t, "io-from-attributes", project)
-			})
-
 			t.Run("desired state present gates live leg off", func(t *testing.T) {
 				t.Parallel()
 				// The resource has been enriched/backfilled (Attrs non-empty)
@@ -193,20 +152,6 @@ func TestProvenanceOwner_LayerRules(t *testing.T) {
 				assert.False(t, ok, "live leg must be consulted only for the literal discover-only shape")
 			})
 
-			t.Run("pair is layer-coherent, never stitched", func(t *testing.T) {
-				t.Parallel()
-				// Attrs carries the project only; Attributes carries a
-				// session. The session must NOT be stitched in from the
-				// other layer — a stitched pair let a stale same-session
-				// marker suppress a real foreign-project conflict (F3).
-				ir := fx.ir()
-				ir.Attrs = fx.attrsJSON(t, map[string]string{fx.projectKey: "io-from-attrs"})
-				ir.Attributes = fx.attributesBag(t, map[string]string{fx.sessionKey: "sess-stitched"})
-				project, session, ok := ProvenanceOwner(ir)
-				require.True(t, ok)
-				assert.Equal(t, "io-from-attrs", project)
-				assert.Empty(t, session, "session must come from the same layer as the project marker")
-			})
 		})
 	}
 }
@@ -303,22 +248,19 @@ func TestProvenanceOwner_GatesAndNoClaim(t *testing.T) {
 			"same shape compose drops through the already-imported channel")
 	})
 
-	t.Run("untaggable type: desired-state legs stay gated", func(t *testing.T) {
+	t.Run("untaggable instance: desired-state legs stay gated", func(t *testing.T) {
 		t.Parallel()
-		// The compose-time validator skips untaggable types, so the
+		// The compose-time validator skips untaggable resources, so the
 		// desired-state legs mirror it — there is no emitter-writable
-		// attribute NAME to read a tags/labels claim under.
-		ir := ImportedResource{
-			Identity: ResourceIdentity{
-				Cloud: "gcp", Type: "google_compute_network",
-				Address: "google_compute_network.vpc", ImportID: "vpc",
-			},
-			Tier: TierImportedFlat,
-			Attributes: map[string]any{
-				"name":   "vpc",
-				"labels": map[string]any{GCPLabelKeyImportProject: "io-foreign"},
-			},
-		}
+		// attribute NAME to read a tags/labels claim under. The fixture is
+		// a service-managed instance of a type whose typed model HAS tags,
+		// so the Attrs claim decodes and only the TaggableAttr gate keeps
+		// it from reading. (A type with no tags field cannot hold the claim
+		// in typed Attrs at all, so it would pass without the gate.)
+		fx := provClouds[0]
+		ir := fx.ir()
+		ir.Identity.ServiceManagedBy = "autoscaling.amazonaws.com"
+		ir.Attrs = fx.attrsJSON(t, map[string]string{fx.projectKey: "io-foreign", fx.sessionKey: fx.session})
 		_, _, ok := ProvenanceOwner(ir)
 		assert.False(t, ok, "untaggable desired-state claim must not read (validator parity)")
 	})
@@ -367,7 +309,7 @@ func TestProvenanceOwnedByOther(t *testing.T) {
 			name: "foreign desired-state claim → claimed",
 			ir: func(t *testing.T) ImportedResource {
 				ir := fx.ir()
-				ir.Attributes = fx.attributesBag(t, map[string]string{fx.projectKey: "io-other", fx.sessionKey: "sess_v2_other"})
+				ir.Attrs = fx.attrsJSON(t, map[string]string{fx.projectKey: "io-other", fx.sessionKey: "sess_v2_other"})
 				return ir
 			},
 			sessionID: mySession, ownProjects: []string{myProject, deployUUID},
@@ -387,7 +329,7 @@ func TestProvenanceOwnedByOther(t *testing.T) {
 			name: "own project → self",
 			ir: func(t *testing.T) ImportedResource {
 				ir := fx.ir()
-				ir.Attributes = fx.attributesBag(t, map[string]string{fx.projectKey: myProject})
+				ir.Attrs = fx.attrsJSON(t, map[string]string{fx.projectKey: myProject})
 				return ir
 			},
 			sessionID: mySession, ownProjects: []string{myProject, deployUUID},
@@ -403,7 +345,7 @@ func TestProvenanceOwnedByOther(t *testing.T) {
 				// session's own resource as "claimed by another import
 				// project (<own deployment UUID>)".
 				ir := fx.ir()
-				ir.Attributes = fx.attributesBag(t, map[string]string{fx.projectKey: deployUUID})
+				ir.Attrs = fx.attrsJSON(t, map[string]string{fx.projectKey: deployUUID})
 				return ir
 			},
 			sessionID: mySession, ownProjects: []string{myProject, deployUUID},
@@ -412,7 +354,7 @@ func TestProvenanceOwnedByOther(t *testing.T) {
 			name: "own deployment UUID but caller passed only the io-name → claimed (caller must pass the full set)",
 			ir: func(t *testing.T) ImportedResource {
 				ir := fx.ir()
-				ir.Attributes = fx.attributesBag(t, map[string]string{fx.projectKey: deployUUID})
+				ir.Attrs = fx.attrsJSON(t, map[string]string{fx.projectKey: deployUUID})
 				return ir
 			},
 			sessionID: mySession, ownProjects: []string{myProject},
@@ -424,7 +366,7 @@ func TestProvenanceOwnedByOther(t *testing.T) {
 				// A project string outside the caller's set entirely, but
 				// the session tag — the namespace-stable identity — matches.
 				ir := fx.ir()
-				ir.Attributes = fx.attributesBag(t, map[string]string{
+				ir.Attrs = fx.attrsJSON(t, map[string]string{
 					fx.projectKey: "some-legacy-namespace-id",
 					fx.sessionKey: mySession,
 				})
@@ -458,7 +400,7 @@ func TestProvenanceOwnedByOther(t *testing.T) {
 			name: "empty importSessionID disables the session escape",
 			ir: func(t *testing.T) ImportedResource {
 				ir := fx.ir()
-				ir.Attributes = fx.attributesBag(t, map[string]string{fx.projectKey: "io-other", fx.sessionKey: mySession})
+				ir.Attrs = fx.attrsJSON(t, map[string]string{fx.projectKey: "io-other", fx.sessionKey: mySession})
 				return ir
 			},
 			sessionID: "", ownProjects: []string{myProject, deployUUID},
@@ -468,7 +410,7 @@ func TestProvenanceOwnedByOther(t *testing.T) {
 			name: "resource has no session marker and foreign project → claimed",
 			ir: func(t *testing.T) ImportedResource {
 				ir := fx.ir()
-				ir.Attributes = fx.attributesBag(t, map[string]string{fx.projectKey: "io-other"})
+				ir.Attrs = fx.attrsJSON(t, map[string]string{fx.projectKey: "io-other"})
 				return ir
 			},
 			sessionID: mySession, ownProjects: []string{myProject, deployUUID},

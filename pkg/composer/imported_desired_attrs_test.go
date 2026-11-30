@@ -11,7 +11,7 @@ import (
 )
 
 // typedSQS returns an aws_sqs_queue that carries only typed Attrs, the
-// shape reverse import writes once the legacy Attributes map is gone (#921).
+// shape reverse import writes.
 func typedSQS(t *testing.T, name string, visibility int64, kmsExpr string) imported.ImportedResource {
 	t.Helper()
 	q := generated.AWSSQSQueue{
@@ -65,39 +65,25 @@ func TestImportedDesiredAttrs_UnwrapsNestedBlocksAndNull(t *testing.T) {
 	}, got)
 }
 
-func TestImportedDesiredAttrs_FallsBackToLegacyAttributes(t *testing.T) {
+// TestImportedDesiredAttrs_EmptyOrUndecodable pins the two non-typed
+// cases: no Attrs is no desired attributes (an empty map, not nil), and
+// Attrs that do not decode against the model are an error.
+func TestImportedDesiredAttrs_EmptyOrUndecodable(t *testing.T) {
 	t.Parallel()
-	legacy := sampleSQS("q", 30)
-	got, err := importedDesiredAttrs(legacy)
+	ir := typedSQS(t, "q", 30, "")
+	ir.Attrs = nil
+	got, err := importedDesiredAttrs(ir)
 	require.NoError(t, err)
-	require.Equal(t, legacy.Attributes, got)
+	require.NotNil(t, got)
+	require.Empty(t, got)
 
-	// Attrs that do not decode against the model are an error, not a
-	// silent fallback to Attributes.
-	legacy.Attrs = json.RawMessage(`{"name": "not-an-envelope"}`)
-	_, err = importedDesiredAttrs(legacy)
+	ir.Attrs = json.RawMessage(`{"name": "not-an-envelope"}`)
+	_, err = importedDesiredAttrs(ir)
 	require.Error(t, err)
 }
 
-// TestImportedDesiredAttrs_AttrsAloneWhenSet pins that a row with both
-// reads Attrs alone, as emit does, so the diff, wiring and conflict checks
-// see the values the composed HCL has. Attributes is read only when Attrs is
-// empty.
-func TestImportedDesiredAttrs_AttrsAloneWhenSet(t *testing.T) {
-	t.Parallel()
-	ir := typedSQS(t, "q", 30, "")
-	ir.Attributes = map[string]any{"delay_seconds": float64(5), "visibility_timeout_seconds": float64(99)}
-	got, err := importedDesiredAttrs(ir)
-	require.NoError(t, err)
-	require.Equal(t, map[string]any{
-		"name":                       "q",
-		"visibility_timeout_seconds": float64(30),
-	}, got)
-}
-
 // TestDiffImportedResources_TypedAttrsOnly pins that the diff reads typed
-// Attrs: before #921 it read only Attributes, so a resource with typed
-// Attrs and no Attributes diffed as having no field changes.
+// Attrs.
 func TestDiffImportedResources_TypedAttrsOnly(t *testing.T) {
 	t.Parallel()
 
@@ -122,25 +108,6 @@ func TestDiffImportedResources_TypedAttrsOnly(t *testing.T) {
 	require.Empty(t, DiffImportedResources(
 		[]imported.ImportedResource{typedSQS(t, "q", 30, "")},
 		[]imported.ImportedResource{typedSQS(t, "q", 30, "")},
-	))
-}
-
-// TestDiffImportedResources_LegacyToTypedSameValues pins that a row moved
-// from Attributes to typed Attrs with the same values shows no diff.
-func TestDiffImportedResources_LegacyToTypedSameValues(t *testing.T) {
-	t.Parallel()
-	legacy := imported.ImportedResource{
-		Identity: imported.ResourceIdentity{Address: "aws_sqs_queue.q", Type: "aws_sqs_queue", Cloud: "aws"},
-		Tier:     imported.TierImportedFlat,
-		Attributes: map[string]any{
-			"name":                       "q",
-			"visibility_timeout_seconds": float64(30),
-			"kms_master_key_id":          "aws_kms_key.queues.arn",
-		},
-	}
-	require.Empty(t, DiffImportedResources(
-		[]imported.ImportedResource{legacy},
-		[]imported.ImportedResource{typedSQS(t, "q", 30, "aws_kms_key.queues.arn")},
 	))
 }
 

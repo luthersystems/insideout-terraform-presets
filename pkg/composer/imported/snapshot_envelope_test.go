@@ -41,10 +41,7 @@ func TestSnapshotEnvelope_RoundTrip(t *testing.T) {
 			},
 			Tier:   TierImportedFlat,
 			Source: SourceImporter,
-			Attributes: map[string]any{
-				"name":       "orders-DLQ",
-				"fifo_queue": false,
-			},
+			Attrs:  json.RawMessage(`{"fifo_queue":{"literal":false},"name":{"literal":"orders-DLQ"}}`),
 			FieldEdits: map[string]FieldEdit{
 				"visibility_timeout_seconds": {
 					Source:   SourceAgent,
@@ -126,7 +123,11 @@ func TestSnapshotEnvelope_RoundTrip(t *testing.T) {
 			"identity[%d] mismatch", i)
 		assert.Equal(t, want.Tier, rt[i].Tier)
 		assert.Equal(t, want.Source, rt[i].Source)
-		assert.Equal(t, want.Attributes, rt[i].Attributes)
+		if len(want.Attrs) == 0 {
+			assert.Empty(t, rt[i].Attrs)
+		} else {
+			assert.JSONEq(t, string(want.Attrs), string(rt[i].Attrs))
+		}
 	}
 }
 

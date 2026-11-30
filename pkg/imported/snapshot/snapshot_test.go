@@ -45,7 +45,6 @@ func fixture() []composerimported.ImportedResource {
 			Tier:       composerimported.TierImportedFlat,
 			Source:     composerimported.SourceImporter,
 			Attrs:      []byte(`{"name":"zeta-queue","fifo_queue":true,"delay_seconds":0}`),
-			Attributes: map[string]any{"name": "zeta-queue", "fifo_queue": true},
 			WeakLocked: true,
 		},
 		{

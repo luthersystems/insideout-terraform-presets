@@ -1,26 +1,22 @@
 package imported
 
 import (
+	"bytes"
 	"encoding/json"
 	"time"
 )
-
-// Note on Attrs vs Attributes: ImportedResource carries two attribute
-// representations to support a phased migration to the typed Layer 1 model.
-// Attrs is the canonical desired-state payload for new reverse-import code.
-// Attributes is the deprecated Phase 1 opaque map fallback. Storing Attrs as
-// json.RawMessage keeps this package free of any dependency on the generated
-// package and avoids future import cycles. Decoding goes through
-// generated.UnmarshalAttrs(id.Type, ir.Attrs).
 
 // ImportedResource is the IR carrier for one cloud resource that lives outside
 // the preset module call space — either imported via reverse-Terraform or
 // observed by the inspector. It rides alongside composer.Components in the
 // stack snapshot. See docs/managed-resource-tiers.md lines 477-500.
 //
-// Reverse import should write desired provider state into Attrs. Attributes
-// remains only for wire-compatibility with the Phase 1 importer and consumers
-// that have not adopted the typed shape yet.
+// The desired provider state is in Attrs. The deprecated untyped
+// Attributes map was removed in
+// luthersystems/insideout-terraform-presets#921. A stored row that still has
+// an "attributes" key keeps its bytes, unread, in LegacyAttributes; when the
+// row has no "attrs", HasLegacyAttributesOnly reports it so compose can flag
+// the row instead of emitting it with no desired state.
 type ImportedResource struct {
 	// Identity carries the immutable Terraform address and cloud-side
 	// correlation identifiers.
@@ -33,68 +29,18 @@ type ImportedResource struct {
 	// | inspector).
 	Source Source `json:"source,omitempty"`
 
-	// Attributes is the legacy desired provider attributes as an opaque
-	// bag (Phase 1 / wire-compatible shape).
-	//
-	// Deprecated: Use Attrs, the typed desired-state payload. New code must
-	// read Attrs first and must not add new readers or writers of
-	// Attributes. The field stays only until the removal steps below are
-	// done (luthersystems/insideout-terraform-presets#921).
-	//
-	// Why it still exists: reliable has persisted ImportedResource rows
-	// that were written before typed Attrs existed, so for those rows
-	// Attributes is the only copy of the desired state. reliable's
-	// internal/agentapi/imported_attrs.go and its devtools
-	// (internal/devtools/session_imported.go) fall back to it when Attrs is
-	// empty, and reliable's chat edit path
-	// (internal/agentapi/chat_v2_imported_persist.go) still writes it
-	// alongside Attrs.
-	//
-	// In this module no writer sets Attributes for a type with a typed
-	// model: genconfig's extractAttributes
-	// (cmd/insideout-import/genconfig/attributes.go) writes it only for a
-	// type with no model, and every discoverable type has one
-	// (TestEveryDiscoverableTypeHasTypedModel in
-	// pkg/insideout-import/registry); reverseimport's backfillResourceAttrs
-	// (pkg/reverseimport/plan_attrs.go) and the AWS and GCP attribute
-	// enrichers write only Attrs. Emit, the required-field and provenance
-	// checks, the import ID region lookup and pkg/imported's agent context
-	// read Attrs first and fall back to Attributes only when Attrs is
-	// empty. DiffImportedResources, the wiring graph's reference edges and
-	// the re-import conflict check read importedDesiredAttrs in
-	// pkg/composer, which reads the same way (Attrs when set, else
-	// Attributes, never a merge) and reports Attrs that do not decode.
-	//
-	// Path to removal, in order:
-	//
-	//  1. Done: writers in this module set Attrs, and the composer readers
-	//     read Attrs first.
-	//  2. reliable backfills or migrates its persisted rows to Attrs, stops
-	//     writing Attributes in its chat edit path, and drops its fallback
-	//     reads.
-	//  3. Confirm ui-core does not read the field. As of #921 it has no
-	//     direct reads; it only carries ImportedResource through JSON and
-	//     calls composer functions, which read Attrs first since step 1.
-	//  4. Remove this field, its fallback paths in this module (including
-	//     genconfig's write for a type with no model), and the SA1019
-	//     exclusion for it in .golangci.yml.
-	Attributes map[string]any `json:"attributes,omitempty"`
-
 	// FieldEdits is audit/conflict metadata for changes made via the model
 	// write path since the last successful `terraform apply`. The edited
-	// values are already reflected in Attrs (and in Attributes on a legacy
-	// row); this map exists to detect
+	// values are already reflected in Attrs; this map exists to detect
 	// conflicts between the interactive agent's pending edits and independent
 	// cloud changes at re-import time. Cleared when an apply succeeds.
 	FieldEdits map[string]FieldEdit `json:"field_edits,omitempty"`
 
-	// Attrs is the typed Layer 1 attribute payload for this resource,
-	// stored as raw JSON to keep the carrier free of any dependency on
-	// pkg/composer/imported/generated. Decode via
-	// generated.UnmarshalAttrs(Identity.Type, Attrs). When both Attributes
-	// (opaque map) and Attrs are present, callers should treat Attrs as
-	// the authoritative desired state and Attributes as the Phase 1
-	// fallback for consumers that have not yet adopted the typed model.
+	// Attrs is the typed Layer 1 attribute payload for this resource: the
+	// desired provider state. It is stored as raw JSON to keep the carrier
+	// free of any dependency on pkg/composer/imported/generated (and of
+	// import cycles). Decode via generated.UnmarshalAttrs(Identity.Type,
+	// Attrs).
 	Attrs json.RawMessage `json:"attrs,omitempty"`
 
 	// GraduationCandidate is populated by the shape-matcher when the
@@ -140,6 +86,30 @@ type ImportedResource struct {
 	// (pkg/imported/snapshot): an omitempty pointer round-trips through the
 	// versioned "resources" array via encoding/json without a version bump.
 	PulledInBy *PulledInBy `json:"pulled_in_by,omitempty"`
+
+	// LegacyAttributes holds, unread, the JSON a row written before #921
+	// stored under the removed "attributes" key. It is never desired state:
+	// nothing decodes or emits it. It is kept only so HasLegacyAttributesOnly
+	// can flag a row whose desired state is there and not in Attrs, and so
+	// a re-encoded row does not lose those bytes. Do not set it.
+	//
+	// It is a plain field, not a custom UnmarshalJSON on ImportedResource,
+	// because such a method would be promoted to every struct that embeds
+	// ImportedResource (reliable's ImportedEntry does) and would decode the
+	// whole object into the embedded value, dropping the outer fields.
+	LegacyAttributes json.RawMessage `json:"attributes,omitempty"`
+}
+
+// HasLegacyAttributesOnly reports whether the resource carries a non-empty
+// legacy "attributes" object and no typed Attrs (absent or null). Such a
+// row predates typed Attrs (#921): its desired state was not decoded and
+// it must be re-imported before it can be emitted.
+func (r ImportedResource) HasLegacyAttributesOnly() bool {
+	if t := bytes.TrimSpace(r.Attrs); len(t) != 0 && string(t) != "null" {
+		return false
+	}
+	var legacy map[string]json.RawMessage
+	return json.Unmarshal(r.LegacyAttributes, &legacy) == nil && len(legacy) > 0
 }
 
 // PulledInBy is the provenance stamp for an auto-included imported resource —

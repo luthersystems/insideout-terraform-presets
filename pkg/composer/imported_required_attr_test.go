@@ -1,6 +1,7 @@
 package composer
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/luthersystems/insideout-terraform-presets/pkg/composer/imported"
@@ -113,29 +114,6 @@ func TestValidateImportedEmitReadiness_RequiredAttrPresent(t *testing.T) {
 		"no missing-required issue expected, got: %v", issueCodes(issues))
 }
 
-// TestValidateImportedEmitReadiness_RequiredAttrViaOpaqueBag asserts the
-// required-attr presence check also reads ir.Attributes (the opaque
-// fallback bag), not just typed Attrs.
-func TestValidateImportedEmitReadiness_RequiredAttrViaOpaqueBag(t *testing.T) {
-	t.Parallel()
-	ir := imported.ImportedResource{
-		Identity: imported.ResourceIdentity{
-			Cloud:    "aws",
-			Type:     "aws_lambda_function",
-			Address:  "aws_lambda_function.opaque",
-			ImportID: "opaque-fn",
-		},
-		Tier: imported.TierImportedFlat,
-		Attributes: map[string]any{
-			"function_name": "opaque-fn",
-			"role":          "arn:aws:iam::123456789012:role/opaque",
-		},
-	}
-	issues := ValidateImportedEmitReadiness("aws", []imported.ImportedResource{ir})
-	assert.Equal(t, 0, countCode(issues, "imported_resource_missing_required_attr"),
-		"opaque-bag required attrs must satisfy the check, got: %v", issueCodes(issues))
-}
-
 // TestValidateImportedEmitReadiness_RemovedBlockExempt asserts a
 // removal-pending resource (emitted as a `removed {}` block, no resource
 // body) is NOT subjected to the required-argument check — a removed
@@ -184,8 +162,8 @@ func TestValidateImportedResources_DoesNotFlagMissingRequired(t *testing.T) {
 }
 
 // TestMissingRequiredAttrs_UnregisteredTypeFailOpen asserts the helper
-// is fail-open for types with no registered generated schema — the long
-// tail running the opaque-attr fallback must not trip the check.
+// is fail-open for types with no registered generated schema — a type
+// with no typed model must not trip the check.
 func TestMissingRequiredAttrs_UnregisteredTypeFailOpen(t *testing.T) {
 	t.Parallel()
 	ir := imported.ImportedResource{
@@ -199,4 +177,80 @@ func TestMissingRequiredAttrs_UnregisteredTypeFailOpen(t *testing.T) {
 	}
 	assert.Nil(t, missingRequiredAttrs(ir),
 		"unregistered type must fail-open (nil missing list)")
+}
+
+// TestValidateImportedEmitReadiness_LegacyAttributesOnly pins that a row
+// stored before #921 with only the legacy "attributes" key is flagged at
+// compose time instead of being emitted with an empty body, and that a row
+// with typed "attrs" (with or without the legacy key) is not.
+func TestValidateImportedEmitReadiness_LegacyAttributesOnly(t *testing.T) {
+	t.Parallel()
+	const id = `"identity":{"cloud":"aws","type":"aws_sqs_queue","address":"aws_sqs_queue.q","import_id":"https://sqs/q"},"tier":"ImportedFlat"`
+	decode := func(t *testing.T, doc string) imported.ImportedResource {
+		t.Helper()
+		var ir imported.ImportedResource
+		require.NoError(t, json.Unmarshal([]byte(doc), &ir))
+		return ir
+	}
+	t.Run("legacy only is flagged", func(t *testing.T) {
+		t.Parallel()
+		ir := decode(t, `{`+id+`,"attributes":{"name":"q"}}`)
+		require.True(t, ir.HasLegacyAttributesOnly())
+		issues := ValidateImportedEmitReadiness("aws", []imported.ImportedResource{ir})
+		require.Equal(t, 1, countCode(issues, CodeImportedLegacyAttributes), "issues: %v", issueCodes(issues))
+		for _, is := range issues {
+			if is.Code == CodeImportedLegacyAttributes {
+				assert.Equal(t, "imported.aws_sqs_queue.q", is.Field)
+				assert.Contains(t, is.Suggestion, "re-import")
+			}
+		}
+	})
+	for name, doc := range map[string]string{
+		"attributes and attrs": `{` + id + `,"attributes":{"name":"q"},"attrs":{"name":{"literal":"q"}}}`,
+		"attrs only":           `{` + id + `,"attrs":{"name":{"literal":"q"}}}`,
+	} {
+		t.Run(name+" is not flagged", func(t *testing.T) {
+			t.Parallel()
+			ir := decode(t, doc)
+			issues := ValidateImportedEmitReadiness("aws", []imported.ImportedResource{ir})
+			assert.Equal(t, 0, countCode(issues, CodeImportedLegacyAttributes), "issues: %v", issueCodes(issues))
+		})
+	}
+}
+
+// TestValidateImportedEmitReadiness_NoDesiredState pins that an
+// emit-eligible resource with empty Attrs, or of a type with no typed
+// model, is flagged instead of failing open, and that a removal-pending
+// resource (no resource body) and one with Attrs are not.
+func TestValidateImportedEmitReadiness_NoDesiredState(t *testing.T) {
+	t.Parallel()
+	mk := func(tfType, attrs string) imported.ImportedResource {
+		return imported.ImportedResource{
+			Identity: imported.ResourceIdentity{Cloud: "aws", Type: tfType, Address: tfType + ".r", ImportID: "r"},
+			Tier:     imported.TierImportedFlat,
+			Attrs:    []byte(attrs),
+		}
+	}
+	removed := mk("aws_sqs_queue", "")
+	removed.Tier = imported.TierImportedMissing
+	removed.Remediation = imported.ActionRemoveFromInsideOut
+	cases := []struct {
+		name string
+		ir   imported.ImportedResource
+		want int
+	}{
+		{"empty attrs", mk("aws_sqs_queue", ""), 1},
+		{"null attrs", mk("aws_sqs_queue", "null"), 1},
+		{"empty object", mk("aws_sqs_queue", "{}"), 1},
+		{"no typed model", mk("aws_totally_made_up_type", `{"name":{"literal":"r"}}`), 1},
+		{"typed attrs", mk("aws_sqs_queue", `{"name":{"literal":"r"}}`), 0},
+		{"removed block", removed, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			issues := ValidateImportedEmitReadiness("aws", []imported.ImportedResource{tc.ir})
+			assert.Equal(t, tc.want, countCode(issues, CodeImportedNoDesiredState), "issues: %v", issueCodes(issues))
+		})
+	}
 }

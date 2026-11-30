@@ -18,11 +18,8 @@ import (
 // for readers that compare or walk attribute values (the imported diff, the
 // wiring graph's reference edges, the re-import conflict check).
 //
-// It reads what emit reads: typed Attrs when they are set, and the legacy
-// Attributes map only when Attrs is empty (a row persisted before typed
-// Attrs existed). The two are never merged: a key only Attributes has is not
-// in the composed HCL, so a reader that saw it would disagree with emit
-// (luthersystems/insideout-terraform-presets#921).
+// It reads what emit reads: the typed Attrs. A resource with no Attrs has no
+// desired attributes, so the map is empty.
 //
 // Each typed Value envelope becomes a plain value: a literal becomes its Go
 // value (numbers as float64, the form JSON decoding gives), an expression
@@ -34,11 +31,7 @@ import (
 // error on the diff). The returned map is always a fresh copy.
 func importedDesiredAttrs(ir imported.ImportedResource) (map[string]any, error) {
 	if len(ir.Attrs) == 0 {
-		out := make(map[string]any, len(ir.Attributes))
-		for k, v := range ir.Attributes {
-			out[k] = v
-		}
-		return out, nil
+		return map[string]any{}, nil
 	}
 	decoded, err := generated.UnmarshalAttrs(ir.Identity.Type, ir.Attrs)
 	if err != nil {
@@ -48,15 +41,6 @@ func importedDesiredAttrs(ir imported.ImportedResource) (map[string]any, error) 
 		return typed, nil
 	}
 	return map[string]any{}, nil
-}
-
-// legacyOnlyRow reports whether ir carries only the legacy Attributes map,
-// the one case importedDesiredAttrs reads Attributes (Attrs is read alone
-// when set). The diff compares such a row with a typed row on every key
-// except the typed row's nested blocks the legacy row lacks and the keys
-// emit never writes (id, computed-only attributes).
-func legacyOnlyRow(ir imported.ImportedResource) bool {
-	return len(ir.Attrs) == 0 && len(ir.Attributes) > 0
 }
 
 // importedDecodeIssue is the issue a reader raises for Attrs that do not
@@ -161,8 +145,8 @@ func plainEnvelope(v reflect.Value) any {
 
 // comparableAttrValue is the one encoder for comparing and showing attribute
 // values. At any depth a RawExpr becomes its value when it is a constant
-// (jsonencode({...}), merge of literals; see evalConstantExpr), the form the
-// legacy Attributes map and a FieldEdit hold, and its source text otherwise.
+// (jsonencode({...}), merge of literals; see evalConstantExpr), the form a
+// FieldEdit holds, and its source text otherwise.
 // Maps and lists are copied with their elements encoded.
 func comparableAttrValue(v any) any {
 	switch t := v.(type) {

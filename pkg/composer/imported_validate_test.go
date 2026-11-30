@@ -1,6 +1,7 @@
 package composer
 
 import (
+	"encoding/json"
 	"sort"
 	"testing"
 
@@ -369,12 +370,12 @@ func TestValidateProvenanceConflicts_MatchingTagOK(t *testing.T) {
 		{
 			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_dynamodb_table", Address: "aws_dynamodb_table.t", ImportID: "t"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
+			Attrs: typedAttrs("aws_dynamodb_table", map[string]any{
 				"name": "t",
 				"tags": map[string]any{
 					"InsideOutImportProject": "io-1",
 				},
-			},
+			}),
 		},
 	}
 	issues := ValidateProvenanceConflicts("aws", irs, ProvenanceOpts{ImportProjectID: "io-1"})
@@ -387,12 +388,12 @@ func TestValidateProvenanceConflicts_DifferentTagFails(t *testing.T) {
 		{
 			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_dynamodb_table", Address: "aws_dynamodb_table.t", ImportID: "t"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
+			Attrs: typedAttrs("aws_dynamodb_table", map[string]any{
 				"name": "t",
 				"tags": map[string]any{
 					"InsideOutImportProject": "io-other",
 				},
-			},
+			}),
 		},
 	}
 	issues := ValidateProvenanceConflicts("aws", irs, ProvenanceOpts{ImportProjectID: "io-1"})
@@ -408,12 +409,12 @@ func TestValidateProvenanceConflicts_ForceTakeoverValid(t *testing.T) {
 		{
 			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_dynamodb_table", Address: "aws_dynamodb_table.t", ImportID: "t"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
+			Attrs: typedAttrs("aws_dynamodb_table", map[string]any{
 				"name": "t",
 				"tags": map[string]any{
 					"InsideOutImportProject": "io-other",
 				},
-			},
+			}),
 			ForceTakeover: &imported.ForceTakeover{
 				Actor:         "sam@luthersystems.com",
 				Reason:        "merging environments after #173 ramp",
@@ -444,10 +445,10 @@ func TestValidateProvenanceConflicts_ForceTakeoverIncomplete(t *testing.T) {
 				{
 					Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_dynamodb_table", Address: "aws_dynamodb_table.t", ImportID: "t"},
 					Tier:     imported.TierImportedFlat,
-					Attributes: map[string]any{
+					Attrs: typedAttrs("aws_dynamodb_table", map[string]any{
 						"name": "t",
 						"tags": map[string]any{"InsideOutImportProject": "io-other"},
-					},
+					}),
 					ForceTakeover: &ft,
 				},
 			}
@@ -464,10 +465,10 @@ func TestValidateProvenanceConflicts_ForceTakeoverWrongPreviousOwner(t *testing.
 		{
 			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_dynamodb_table", Address: "aws_dynamodb_table.t", ImportID: "t"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
+			Attrs: typedAttrs("aws_dynamodb_table", map[string]any{
 				"name": "t",
 				"tags": map[string]any{"InsideOutImportProject": "io-other"},
-			},
+			}),
 			ForceTakeover: &imported.ForceTakeover{
 				Actor:         "a",
 				Reason:        "r",
@@ -484,16 +485,13 @@ func TestValidateProvenanceConflicts_ForceTakeoverWrongPreviousOwner(t *testing.
 func TestValidateProvenanceConflicts_UntaggableSkipsCheck(t *testing.T) {
 	t.Parallel()
 	// google_compute_network has no Labels field — weak-lock fallback. Even
-	// if Attributes carry a labels map (which the schema would reject), the
-	// validator must not raise a conflict.
+	// if stored Attrs carry a labels map (which the model does not have),
+	// the validator must not raise a conflict.
 	irs := []imported.ImportedResource{
 		{
 			Identity: imported.ResourceIdentity{Cloud: "gcp", Type: "google_compute_network", Address: "google_compute_network.vpc", ImportID: "vpc"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
-				"name":   "vpc",
-				"labels": map[string]any{"insideout-import-project": "io-other"},
-			},
+			Attrs:    json.RawMessage(`{"name":{"literal":"vpc"},"labels":{"insideout-import-project":{"literal":"io-other"}}}`),
 		},
 	}
 	issues := ValidateProvenanceConflicts("gcp", irs, ProvenanceOpts{ImportProjectID: "io-1"})
@@ -531,7 +529,7 @@ func TestValidateProvenanceConflicts_SameSessionDifferentProjectOK(t *testing.T)
 		{
 			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_dynamodb_table", Address: "aws_dynamodb_table.t", ImportID: "t"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
+			Attrs: typedAttrs("aws_dynamodb_table", map[string]any{
 				"name": "t",
 				"tags": map[string]any{
 					// Stamped by the reconcile leg under the Oracle deployment
@@ -539,7 +537,7 @@ func TestValidateProvenanceConflicts_SameSessionDifferentProjectOK(t *testing.T)
 					"InsideOutImportProject": "deploy-uuid-from-reconcile-leg",
 					"InsideOutImportSession": "sess_v2_abc",
 				},
-			},
+			}),
 		},
 	}
 	issues := ValidateProvenanceConflicts("aws", irs, ProvenanceOpts{
@@ -558,13 +556,13 @@ func TestValidateProvenanceConflicts_DifferentSessionDifferentProjectFails(t *te
 		{
 			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_dynamodb_table", Address: "aws_dynamodb_table.t", ImportID: "t"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
+			Attrs: typedAttrs("aws_dynamodb_table", map[string]any{
 				"name": "t",
 				"tags": map[string]any{
 					"InsideOutImportProject": "io-other",
 					"InsideOutImportSession": "sess_v2_someone_else",
 				},
-			},
+			}),
 		},
 	}
 	issues := ValidateProvenanceConflicts("aws", irs, ProvenanceOpts{
@@ -578,8 +576,7 @@ func TestValidateProvenanceConflicts_DifferentSessionDifferentProjectFails(t *te
 
 // TestValidateProvenanceConflicts_ClaimPlacementScope parameterizes WHERE the
 // foreign claim marker sits and pins the validator's read scope
-// (reliable#2230): desired-state placements (typed Attrs, opaque Attributes)
-// conflict; a claim visible ONLY on the live Identity.Tags snapshot does NOT
+// (reliable#2230): desired-state placements (typed Attrs) conflicts; a claim visible ONLY on the live Identity.Tags snapshot does NOT
 // — that class is owned upstream. composeStackImpl runs
 // imported.DropUnimportable (keying on the InsideOutImported co-marker)
 // before this validator, silently dropping full-stamp live claims, and a
@@ -599,9 +596,9 @@ func TestValidateProvenanceConflicts_ClaimPlacementScope(t *testing.T) {
 		wantConflict bool
 	}{
 		{
-			// Attributes-shaped claims are covered by
-			// TestValidateProvenanceConflicts_DifferentTagFails; typed-Attrs
-			// GCP by ..._GCPTagFromTypedAttrs. This row adds typed-Attrs AWS.
+			// Other typed-Attrs claims are covered by
+			// TestValidateProvenanceConflicts_DifferentTagFails and, for GCP,
+			// ..._GCPTagFromTypedAttrs. This row adds AWS.
 			name:  "aws typed-Attrs claim conflicts",
 			cloud: "aws",
 			ir: imported.ImportedResource{
@@ -679,12 +676,12 @@ func TestValidateProvenanceConflicts_SameProjectNoSessionOK(t *testing.T) {
 		{
 			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_dynamodb_table", Address: "aws_dynamodb_table.t", ImportID: "t"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
+			Attrs: typedAttrs("aws_dynamodb_table", map[string]any{
 				"name": "t",
 				"tags": map[string]any{
 					"InsideOutImportProject": "io-1",
 				},
-			},
+			}),
 		},
 	}
 	issues := ValidateProvenanceConflicts("aws", irs, ProvenanceOpts{

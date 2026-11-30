@@ -23,6 +23,7 @@ import (
 	"github.com/luthersystems/insideout-terraform-presets/cmd/insideout-import/genconfig"
 	"github.com/luthersystems/insideout-terraform-presets/cmd/insideout-import/progress"
 	"github.com/luthersystems/insideout-terraform-presets/pkg/composer/imported"
+	"github.com/luthersystems/insideout-terraform-presets/pkg/composer/imported/generated"
 	"github.com/luthersystems/insideout-terraform-presets/pkg/reverseimport"
 	reversejob "github.com/luthersystems/insideout-terraform-presets/pkg/reverseimport/job"
 )
@@ -924,7 +925,7 @@ func TestRunDiscoverWithDeps_GenconfigSkippedOnEmptyResources(t *testing.T) {
 // validate" is the contract.
 //
 // Also pins that on Stage 2b failure, the on-disk imported.json is the
-// Stage 2a output (Attributes == nil). A mutation that ran the second
+// Stage 2a output (Attrs empty). A mutation that ran the second
 // writeManifest unconditionally would corrupt the manifest with whatever
 // half-baked Result the failed pipeline returned (or panic on res==nil).
 func TestRunDiscoverWithDeps_GenconfigFailureExitsFatal(t *testing.T) {
@@ -951,24 +952,24 @@ func TestRunDiscoverWithDeps_GenconfigFailureExitsFatal(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("manifest len=%d, want 1 (Stage 2a output preserved)", len(got))
 	}
-	if got[0].Attributes != nil {
-		t.Errorf("Attributes must be nil on Stage 2b failure (Stage 2a output preserved); got %v", got[0].Attributes)
+	if len(got[0].Attrs) != 0 {
+		t.Errorf("Attrs must be empty on Stage 2b failure (Stage 2a output preserved); got %s", got[0].Attrs)
 	}
 }
 
 // TestRunDiscoverWithDeps_GenconfigResourcesRewriteManifest pins that the
-// Resources returned by genconfig (with populated Attributes) overwrite the
+// Resources returned by genconfig (with populated Attrs) overwrite the
 // initial Stage 2a manifest. A mutation that drops the second writeManifest
-// call would leave Attributes empty on disk despite Stage 2b having run.
+// call would leave Attrs empty on disk despite Stage 2b having run.
 //
-// Asserts the actual decoded value, not just the presence of an
-// "attributes" string, so a future writeManifest that emits an empty
-// "attributes": {} for every resource cannot smuggle past this test.
+// Asserts the actual decoded value, not just the presence of an "attrs"
+// string, so a future writeManifest that emits an empty "attrs": {} for
+// every resource cannot smuggle past this test.
 func TestRunDiscoverWithDeps_GenconfigResourcesRewriteManifest(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	enriched := validResource("aws_sqs_queue.alpha")
-	enriched.Attributes = map[string]any{"name": "alpha", "delay_seconds": float64(30)}
+	enriched.Attrs = json.RawMessage(`{"name":{"literal":"alpha"},"delay_seconds":{"literal":30}}`)
 	gc := &fakeGenconfig{out: []imported.ImportedResource{enriched}}
 	agg := &fakeAggregator{out: []imported.ImportedResource{
 		validResource("aws_sqs_queue.alpha"),
@@ -990,11 +991,16 @@ func TestRunDiscoverWithDeps_GenconfigResourcesRewriteManifest(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("manifest len=%d, want 1", len(got))
 	}
-	if got[0].Attributes["name"] != "alpha" {
-		t.Errorf("Attributes[name]=%v, want alpha", got[0].Attributes["name"])
+	decoded, err := generated.UnmarshalAttrs("aws_sqs_queue", got[0].Attrs)
+	if err != nil {
+		t.Fatalf("Attrs do not decode: %v\n%s", err, got[0].Attrs)
 	}
-	if got[0].Attributes["delay_seconds"] != float64(30) {
-		t.Errorf("Attributes[delay_seconds]=%v, want 30", got[0].Attributes["delay_seconds"])
+	q := decoded.(*generated.AWSSQSQueue)
+	if q.Name == nil || q.Name.Literal == nil || *q.Name.Literal != "alpha" {
+		t.Errorf("Attrs name=%v, want alpha", q.Name)
+	}
+	if q.DelaySeconds == nil || q.DelaySeconds.Literal == nil || *q.DelaySeconds.Literal != 30 {
+		t.Errorf("Attrs delay_seconds=%v, want 30", q.DelaySeconds)
 	}
 }
 

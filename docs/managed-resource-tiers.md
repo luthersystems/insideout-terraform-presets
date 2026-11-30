@@ -428,7 +428,7 @@ The composer's IR today is **`ComposerManaged`-only**. Concretely:
 | Multiple instances per type | `Components.AWSVPC` is a single toggle | New `ImportedResources []ImportedResource` collection keyed by Terraform address |
 | Resource-level identity | No address concept (`aws_vpc.prod_vpc_1`) | `ImportedResource.Identity` with immutable Terraform address plus cloud correlation IDs |
 | Provenance / tier classification | All cells are implicitly `ComposerManaged` | `ImportedResource.Tier` enum + `Source` (composer / importer / inspector) |
-| Opaque attribute bag | Components hold a small fixed surface | `ImportedResource.Attributes map[string]any` (or raw HCL body) so flat imports survive round-trip |
+| Opaque attribute bag | Components hold a small fixed surface | `ImportedResource.Attributes map[string]any` (or raw HCL body) so flat imports survive round-trip. Phase 2 replaced it with typed `Attrs`; the map was removed in #921 |
 | Cloud-vs-desired diff | Diff is desired-vs-desired only | New `DriftDiff` shape that joins discovered cloud state ↔ IR by address |
 | Graduation marker | No way to mark "candidate for promotion" | `ImportedResource.GraduationCandidate *PresetMatch` populated by a shape-matcher |
 | External / hands-off marker | Toggles can only be on/off | `ImportedResource.Tier == ExternalByPolicy` short-circuits the planner |
@@ -480,14 +480,15 @@ type ImportedResource struct {
     Tier       Tier           // see constants above
     Source     Source         // composer | importer | inspector
 
-    // Current desired provider attributes. Phase 1 uses an opaque bag;
-    // Phase 2 replaces it with typed Attrs backed by per-type generated
-    // structs (see "Two-layer typed model" above). Composer emits this state.
-    Attributes map[string]any
+    // Current desired provider attributes as typed Attrs, backed by
+    // per-type generated structs (see "Two-layer typed model" above).
+    // Composer emits this state. Phase 1's opaque Attributes map was
+    // removed in #921.
+    Attrs json.RawMessage
 
     // FieldEdits is audit/conflict metadata for changes made via the model
     // write path since the last successful `terraform apply`. The edited
-    // values are already reflected in Attributes; FieldEdits is not a second
+    // values are already reflected in Attrs; FieldEdits is not a second
     // source of truth and the composer does not emit from it directly. Used
     // by re-import (decision #19) to detect conflicts between the agent's pending
     // edits and independent cloud changes. Cleared when an apply succeeds.
@@ -576,7 +577,7 @@ composer must:
    `google.imported` even though the current composer has no default-label
    safety net; symmetry keeps `ProviderConfig` meaningful across clouds and
    prevents future default-label changes from accidentally affecting imports.
-5. **Emit `Attributes` as current desired state.** agent chat edits update
+5. **Emit `Attrs` as current desired state.** agent chat edits update
    the imported resource's desired attributes through the model write path.
    `FieldEdits` records audit/conflict metadata only; it is not an overlay
    source. The composer serializes the current Layer 1 attribute state into
@@ -648,18 +649,18 @@ must choose one action:
 | Action | Effect |
 |--------|--------|
 | `remove_from_insideout` | Removes InsideOut management. Composer emits `removed { from = <address> lifecycle { destroy = false } }` if the address still exists in state, then the resource leaves the managed model. |
-| `recreate_from_last_import` | Converts the resource back to `ImportedFlat` using the last desired `Attributes`; composer emits the resource block so Terraform recreates it. |
+| `recreate_from_last_import` | Converts the resource back to `ImportedFlat` using the last desired `Attrs`; composer emits the resource block so Terraform recreates it. |
 | `reclaim_existing` | Re-runs discovery for the same `ResourceIdentity`; if the cloud object exists and its ownership tags match, moves back to `ImportedFlat` without recreating. |
 
 #### Re-import semantics
 
 Re-import compares freshly discovered cloud state to the current desired
-`Attributes` / typed `Attrs`:
+typed `Attrs`:
 
 | Condition | Action |
 |-----------|--------|
 | Cloud state matches desired state | No-op. |
-| Cloud changed and no pending `FieldEdits` | Surface a diff and require operator choice before updating desired state. The importer does not silently rewrite `Attributes`. |
+| Cloud changed and no pending `FieldEdits` | Surface a diff and require operator choice before updating desired state. The importer does not silently rewrite `Attrs`. |
 | Cloud changed and pending `FieldEdits` exist on the same field path | Emit a conflict `ValidationIssue`; operator chooses accept cloud, keep desired edit, or abort. |
 | Cloud changed only in system-owned provenance tags / labels | Composer may repair on next apply according to the provenance policy. |
 
@@ -749,7 +750,7 @@ don't exist in this architecture.
 | 20 | Out-of-band deletion | **Sticky `ImportedMissing` flag + blocked apply** — when the importer discovers a previously-imported resource is gone from cloud, it does *not* auto-prune or recreate. The resource remains in the model, the InsideOut backend alerts the user, and apply is blocked until the operator chooses remove, recreate, or reclaim. |
 | 21 | Phase 2 scope | **Codegen the original 10** (5 AWS + 5 GCP from PR #58) plus the codegen pipeline itself. Each subsequent resource-type expansion ships its own codegen + policy entries as a separate increment. Avoids a single giant Phase 2 PR. |
 | 22 | Tier naming | **Stable string identifiers**, not numbered — adding/removing categories does not require renumbering. Constants live in `pkg/composer/imported.go` (or sibling). |
-| 23 | Composer execution path | **`ComposeStackWithIssues` extended** to accept `ImportedResources`, emit flat HCL + permanent `import {}` blocks alongside module calls, serialize current desired `Attributes` / typed `Attrs`, wire cross-tier references, and validate the union graph. Without this, the typed model has no execution path. |
+| 23 | Composer execution path | **`ComposeStackWithIssues` extended** to accept `ImportedResources`, emit flat HCL + permanent `import {}` blocks alongside module calls, serialize current desired typed `Attrs`, wire cross-tier references, and validate the union graph. Without this, the typed model has no execution path. |
 | 24 | Import block lifecycle | **Retain forever** — import blocks are idempotent after adoption and remain as historical record / state-recovery aid. |
 | 25 | Imported provider aliases | **Use `aws.imported` / `google.imported`** — same credentials / region as the default provider, but isolated from default tags / labels and future provider-level metadata. |
 | 26 | Terraform address mutability | **Immutable after import** — `ResourceIdentity.Address` is frozen. Future renames require an explicit migration operation with `moved {}` blocks. |
@@ -758,14 +759,14 @@ don't exist in this architecture.
 | 29 | Attribute value representation | **Expression-aware** — generated fields preserve absent vs null vs literal vs raw Terraform expression; plain Go scalars are not sufficient for zero-loss HCL. |
 | 30 | Wiring field editability | **Relationship-only** — fields that reference managed resources are visible but not scalar-editable by the interactive agent. They are owned by the graph / composer and changed only through explicit relationship operations. |
 | 31 | Relationship editing scope | **Out of Phase 2** — Phase 2 preserves and displays relationships, but does not support changing them. Future relationship edits require explicit graph-operation semantics. |
-| 32 | Desired attribute source of truth | **`Attributes` / typed `Attrs`** — edited values are written into current desired attributes; `FieldEdits` is audit/conflict metadata only. |
+| 32 | Desired attribute source of truth | **typed `Attrs`** — edited values are written into current desired attributes; `FieldEdits` is audit/conflict metadata only. |
 | 33 | Logical field paths | **Stable product paths** — field policies and edits use Terraform attribute names plus dot/bracket logical subpaths; JSON-backed paths require a named projection rule. |
 | 34 | First-import plan contract | **Imports + provenance only** — first adoption plans may import resources and add/repair InsideOut provenance tags / labels, but must not create, replace, destroy, or change unrelated fields. |
 | 35 | Missing-resource remediation | **Explicit operator action** — `ImportedMissing` blocks apply until the operator chooses remove, recreate, or reclaim. |
 | 36 | Sensitive field handling | **Schema-driven default redaction** — provider `Sensitive=true` fields default to hidden / system-owned with redacted diffs unless field policy explicitly allows safe display. |
 | 37 | Configurable vs computed fields | **Emit configurable fields only** — composer emits `Required` / `Optional` fields from desired state and retains computed-only fields for inspection / correlation only. |
 | 38 | Provider/schema versioning | **Persist with identity** — imported resources record provider source, provider version, and generated schema/codegen version used at import. |
-| 39 | Re-import semantics | **Operator-gated reconciliation** — re-import never silently mutates desired `Attributes`; cloud deltas are surfaced for operator choice, and pending edits create conflicts. |
+| 39 | Re-import semantics | **Operator-gated reconciliation** — re-import never silently mutates desired `Attrs`; cloud deltas are surfaced for operator choice, and pending edits create conflicts. |
 | 40 | Untaggable resources | **Weak lock allowed** — resources without tag/label support can be imported, but cross-session tag locks are skipped and the InsideOut backend marks them as weakly locked. |
 | 41 | Terraform address generation | **Deterministic from canonical identity** — generate once from stable name hints plus cloud/provider identity, append deterministic hash on collision, persist `NameHint`, and never recompute after import. |
 | 42 | Replacement-risk confirmation | **Plan-tied operator confirmation** — `MayReplace`, `AlwaysReplace`, and `Unknown` imported-resource changes require review of the concrete Terraform plan plus explicit confirmation before apply; `Unknown` follows the `MayReplace` workflow rather than blocking until curated. |
@@ -789,7 +790,7 @@ Phase 2's initial typed surface covers the 10 Phase 1 import resource types:
 
 | Ticket | Work package | Main dependencies | Output |
 |--------|--------------|-------------------|--------|
-| #144 | Imported resource carrier | None | `ImportedResource`, `ResourceIdentity`, stable tier constants, desired `Attributes` / typed `Attrs`, `FieldEdits` audit metadata, JSON persistence |
+| #144 | Imported resource carrier | None | `ImportedResource`, `ResourceIdentity`, stable tier constants, desired typed `Attrs`, `FieldEdits` audit metadata, JSON persistence |
 | #146 | Codegen pipeline | None | `terraform providers schema -json` parser, expression-aware value types, schema metadata emitter, regen / CI tooling |
 | #145 | Layer 1 generated structs | #146 | Generated structs and provider schema metadata for the 10 Phase 1 resource types |
 | #147 | Layer 2 field policy maps | #145 | Human-curated policy maps for visible/editable fields, including sensitivity and change-risk metadata |

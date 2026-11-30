@@ -17,10 +17,10 @@ func TestExtractImportedEdges_ResourceToResource(t *testing.T) {
 				Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.dlq", ImportID: "https://sqs.example/dlq",
 			},
 			Tier: imported.TierImportedFlat,
-			Attributes: map[string]any{
+			Attrs: typedAttrs("aws_sqs_queue", map[string]any{
 				"kms_master_key_id": RawExpr{Expr: "aws_kms_key.queues.arn"},
 				"name":              "dlq",
-			},
+			}),
 		},
 	}
 
@@ -44,11 +44,11 @@ func TestExtractImportedEdges_ImportedToModule(t *testing.T) {
 				Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.dlq", ImportID: "https://sqs.example/dlq",
 			},
 			Tier: imported.TierImportedFlat,
-			Attributes: map[string]any{
+			Attrs: typedAttrs("aws_sqs_queue", map[string]any{
 				// Index access on a module list output — Variables() yields
 				// the root traversal once.
 				"redrive_policy": RawExpr{Expr: "module.aws_sns.topic_arn"},
-			},
+			}),
 		},
 	}
 
@@ -63,7 +63,7 @@ func TestExtractImportedEdges_ImportedToModule(t *testing.T) {
 func TestExtractImportedEdges_PlainScalarsIgnored(t *testing.T) {
 	t.Parallel()
 
-	// Non-RawExpr Attributes values must not produce edges across the
+	// Non-RawExpr Attrs values must not produce edges across the
 	// full range of plain-Go scalar/collection types the carrier might
 	// carry. Locking the type-switch on RawExpr against accidental
 	// widening (e.g. matching a Stringer interface).
@@ -73,14 +73,22 @@ func TestExtractImportedEdges_PlainScalarsIgnored(t *testing.T) {
 				Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.dlq", ImportID: "x",
 			},
 			Tier: imported.TierImportedFlat,
-			Attributes: map[string]any{
-				"str_attr":   "aws_kms_key.queues.arn", // plain string, not RawExpr
-				"int_attr":   42,
-				"bool_attr":  true,
-				"nil_attr":   nil,
-				"slice_attr": []string{"aws_kms_key.queues.arn"},
-				"map_attr":   map[string]any{"nested": "aws_kms_key.queues.arn"},
+			Attrs: typedAttrs("aws_sqs_queue", map[string]any{
+				"name":          "aws_kms_key.queues.arn", // plain string, not RawExpr
+				"delay_seconds": 42,
+				"fifo_queue":    true,
+				"policy":        nil,
+				"tags":          map[string]any{"nested": "aws_kms_key.queues.arn"},
+			}),
+		},
+		{
+			Identity: imported.ResourceIdentity{
+				Cloud: "aws", Type: "aws_lambda_function", Address: "aws_lambda_function.fn", ImportID: "x",
 			},
+			Tier: imported.TierImportedFlat,
+			Attrs: typedAttrs("aws_lambda_function", map[string]any{
+				"architectures": []string{"aws_kms_key.queues.arn"},
+			}),
 		},
 	}
 
@@ -130,9 +138,9 @@ func TestExtractImportedEdges_MultiSegmentTraversals(t *testing.T) {
 			t.Parallel()
 			irs := []imported.ImportedResource{
 				{
-					Identity:   imported.ResourceIdentity{Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.q", ImportID: "x"},
-					Tier:       imported.TierImportedFlat,
-					Attributes: map[string]any{"a": RawExpr{Expr: tc.expr}},
+					Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.q", ImportID: "x"},
+					Tier:     imported.TierImportedFlat,
+					Attrs:    typedAttrs("aws_sqs_queue", map[string]any{"kms_master_key_id": RawExpr{Expr: tc.expr}}),
 				},
 			}
 			edges := extractImportedEdges(irs)
@@ -156,11 +164,11 @@ func TestExtractImportedEdges_RepeatedProducerInExpr(t *testing.T) {
 		{
 			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.q", ImportID: "x"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
+			Attrs: typedAttrs("aws_sqs_queue", map[string]any{
 				// concat(...) — both traversals reach the same producer
 				// but to different attributes.
-				"merged": RawExpr{Expr: "concat([aws_kms_key.k.arn], [aws_kms_key.k.id])"},
-			},
+				"policy": RawExpr{Expr: "concat([aws_kms_key.k.arn], [aws_kms_key.k.id])"},
+			}),
 		},
 	}
 	edges := extractImportedEdges(irs)
@@ -181,9 +189,9 @@ func TestExtractImportedEdges_MalformedRawExprDropped(t *testing.T) {
 		{
 			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.q", ImportID: "x"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
-				"a": RawExpr{Expr: "this is not (((( hcl"},
-			},
+			Attrs: typedAttrs("aws_sqs_queue", map[string]any{
+				"kms_master_key_id": RawExpr{Expr: "this is not (((( hcl"},
+			}),
 		},
 	}
 	require.NotPanics(t, func() {
@@ -201,10 +209,10 @@ func TestExtractImportedEdges_UnsupportedCloudIgnored(t *testing.T) {
 		{
 			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.q", ImportID: "x"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
-				"a": RawExpr{Expr: "azurerm_storage_account.s.id"},
-				"b": RawExpr{Expr: "kubernetes_namespace.ns.metadata"},
-			},
+			Attrs: typedAttrs("aws_sqs_queue", map[string]any{
+				"kms_master_key_id": RawExpr{Expr: "azurerm_storage_account.s.id"},
+				"policy":            RawExpr{Expr: "kubernetes_namespace.ns.metadata"},
+			}),
 		},
 	}
 	require.Empty(t, extractImportedEdges(irs))
@@ -219,19 +227,19 @@ func TestExtractImportedEdges_DeterministicOrder(t *testing.T) {
 				Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.b", ImportID: "x",
 			},
 			Tier: imported.TierImportedFlat,
-			Attributes: map[string]any{
-				"z_attr": RawExpr{Expr: "aws_kms_key.k.arn"},
-				"a_attr": RawExpr{Expr: "aws_iam_role.r.arn"},
-			},
+			Attrs: typedAttrs("aws_sqs_queue", map[string]any{
+				"redrive_policy":      RawExpr{Expr: "aws_kms_key.k.arn"},
+				"deduplication_scope": RawExpr{Expr: "aws_iam_role.r.arn"},
+			}),
 		},
 		{
 			Identity: imported.ResourceIdentity{
 				Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.a", ImportID: "x",
 			},
 			Tier: imported.TierImportedFlat,
-			Attributes: map[string]any{
-				"m_attr": RawExpr{Expr: "aws_kms_key.k.arn"},
-			},
+			Attrs: typedAttrs("aws_sqs_queue", map[string]any{
+				"kms_master_key_id": RawExpr{Expr: "aws_kms_key.k.arn"},
+			}),
 		},
 	}
 
@@ -240,9 +248,9 @@ func TestExtractImportedEdges_DeterministicOrder(t *testing.T) {
 
 	// Edges are emitted per-IR in source order, with sorted attribute keys.
 	require.Equal(t, "aws_sqs_queue.b", edges[0].Consumer.Addr)
-	require.Equal(t, "a_attr", edges[0].ConsumerInput)
+	require.Equal(t, "deduplication_scope", edges[0].ConsumerInput)
 	require.Equal(t, "aws_sqs_queue.b", edges[1].Consumer.Addr)
-	require.Equal(t, "z_attr", edges[1].ConsumerInput)
+	require.Equal(t, "redrive_policy", edges[1].ConsumerInput)
 	require.Equal(t, "aws_sqs_queue.a", edges[2].Consumer.Addr)
 }
 
@@ -258,18 +266,18 @@ func TestExtractImportedEdges_TierFilter(t *testing.T) {
 			},
 			Tier:        imported.TierImportedMissing,
 			Remediation: imported.ActionRemoveFromInsideOut,
-			Attributes: map[string]any{
+			Attrs: typedAttrs("aws_kms_key", map[string]any{
 				"description": RawExpr{Expr: "aws_iam_role.bypass.arn"},
-			},
+			}),
 		},
 		{
 			Identity: imported.ResourceIdentity{
 				Cloud: "aws", Type: "aws_iam_role", Address: "aws_iam_role.bypass", ImportID: "x",
 			},
 			Tier: imported.TierExternalByPolicy,
-			Attributes: map[string]any{
-				"role_arn": RawExpr{Expr: "aws_iam_policy.p.arn"},
-			},
+			Attrs: typedAttrs("aws_iam_role", map[string]any{
+				"permissions_boundary": RawExpr{Expr: "aws_iam_policy.p.arn"},
+			}),
 		},
 	}
 
@@ -379,10 +387,10 @@ func TestExtractUnionEdges_DeterministicSort(t *testing.T) {
 		{
 			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.q", ImportID: "x"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
-				"a_kms": RawExpr{Expr: "aws_kms_key.alpha.arn"},
-				"z_kms": RawExpr{Expr: "aws_kms_key.beta.arn"},
-			},
+			Attrs: typedAttrs("aws_sqs_queue", map[string]any{
+				"kms_master_key_id": RawExpr{Expr: "aws_kms_key.alpha.arn"},
+				"policy":            RawExpr{Expr: "aws_kms_key.beta.arn"},
+			}),
 		},
 	}
 
@@ -401,8 +409,8 @@ func TestExtractUnionEdges_DeterministicSort(t *testing.T) {
 	// a_kms < z_kms.
 	require.Equal(t, NodeKindResource, edges[2].Consumer.Kind)
 	require.Equal(t, "aws_sqs_queue.q", edges[2].Consumer.Addr)
-	require.Equal(t, "a_kms", edges[2].ConsumerInput)
-	require.Equal(t, "z_kms", edges[3].ConsumerInput)
+	require.Equal(t, "kms_master_key_id", edges[2].ConsumerInput)
+	require.Equal(t, "policy", edges[3].ConsumerInput)
 	// Producer.Addr level: alpha precedes beta.
 	require.Equal(t, "aws_kms_key.alpha", edges[2].Producer.Addr)
 	require.Equal(t, "aws_kms_key.beta", edges[3].Producer.Addr)

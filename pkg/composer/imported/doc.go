@@ -10,7 +10,7 @@
 // (EmitImportedTF / ValidateImportedResources, #148) in pkg/composer.
 //
 // Composer/runtime boundary: the composer renders desired state from
-// Attributes/Attrs into flat HCL plus permanent `import {}` blocks (see
+// Attrs into flat HCL plus permanent `import {}` blocks (see
 // EmitImportedTF). Confirming that a real `terraform plan` produces only the
 // expected import operations and provenance-tag repairs is a runtime check;
 // it lives in the InsideOut backend repo, not in the composer's pre-plan validators.

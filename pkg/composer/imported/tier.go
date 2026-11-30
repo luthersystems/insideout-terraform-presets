@@ -83,7 +83,7 @@ const (
 	ActionRemoveFromInsideOut MissingAction = "remove_from_insideout"
 
 	// ActionRecreateFromLastImport rolls the resource back to TierImportedFlat
-	// using the last desired Attributes. The composer emits the resource block
+	// using the last desired Attrs. The composer emits the resource block
 	// so Terraform recreates it.
 	ActionRecreateFromLastImport MissingAction = "recreate_from_last_import"
 

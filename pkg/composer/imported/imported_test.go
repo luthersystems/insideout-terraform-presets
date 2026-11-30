@@ -124,14 +124,7 @@ func TestImportedResource_RoundTrip_Full(t *testing.T) {
 		Identity: fullIdentity(),
 		Tier:     TierImportedFlat,
 		Source:   SourceImporter,
-		Attributes: map[string]any{
-			"name":                       "orders-dlq",
-			"fifo_queue":                 false,
-			"visibility_timeout_seconds": float64(30),
-			"tags": map[string]any{
-				"managed_by": "external",
-			},
-		},
+		Attrs:    json.RawMessage(`{"fifo_queue":{"literal":false},"name":{"literal":"orders-dlq"},"tags":{"managed_by":{"literal":"external"}},"visibility_timeout_seconds":{"literal":30}}`),
 		FieldEdits: map[string]FieldEdit{
 			"visibility_timeout_seconds": {
 				Source:   SourceAgent,
@@ -359,4 +352,72 @@ func mustRoundTripIdenticalResource(t *testing.T, v ImportedResource) ImportedRe
 		"resource must round-trip byte-identically; first=%s second=%s",
 		first, second)
 	return got
+}
+
+// TestImportedResource_LegacyAttributesOnly pins the decode contract after
+// #921 removed the untyped Attributes field. A stored row that still carries
+// an "attributes" key decodes without error and its bytes are kept, unread,
+// in LegacyAttributes; a row whose desired state is only in that key (no
+// "attrs") is marked so compose can flag it instead of emitting an empty
+// resource block. A re-encoded row keeps the bytes and the mark.
+func TestImportedResource_LegacyAttributesOnly(t *testing.T) {
+	t.Parallel()
+	const id = `"identity": {"cloud": "aws", "type": "aws_sqs_queue", "address": "aws_sqs_queue.orders"}`
+	const attrs = `{"name":{"literal":"orders"}}`
+	cases := []struct {
+		name       string
+		doc        string
+		wantLegacy bool
+	}{
+		{"attributes only", `{` + id + `, "attributes": {"name": "legacy", "tags": {"k": "v"}}}`, true},
+		{"attributes and null attrs", `{` + id + `, "attributes": {"name": "legacy"}, "attrs": null}`, true},
+		{"attributes and attrs", `{` + id + `, "attributes": {"name": "legacy"}, "attrs": ` + attrs + `}`, false},
+		{"attrs only", `{` + id + `, "attrs": ` + attrs + `}`, false},
+		{"empty attributes", `{` + id + `, "attributes": {}}`, false},
+		{"scalar attributes", `{` + id + `, "attributes": "x"}`, false},
+		{"null attributes", `{` + id + `, "attributes": null, "attrs": ` + attrs + `}`, false},
+		{"neither", `{` + id + `}`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var got ImportedResource
+			require.NoError(t, json.Unmarshal([]byte(tc.doc), &got))
+			assert.Equal(t, "aws_sqs_queue.orders", got.Identity.Address)
+			assert.Equal(t, tc.wantLegacy, got.HasLegacyAttributesOnly())
+
+			b, err := json.Marshal(got)
+			require.NoError(t, err)
+			var again ImportedResource
+			require.NoError(t, json.Unmarshal(b, &again))
+			assert.Equal(t, tc.wantLegacy, again.HasLegacyAttributesOnly(), "the mark survives a round trip")
+		})
+	}
+}
+
+// TestImportedResource_EmbeddedDecodeKeepsOuterFields pins that decoding a
+// struct that embeds ImportedResource still fills the outer struct's own
+// fields. A custom UnmarshalJSON on ImportedResource would be promoted to
+// the outer struct and drop them (reliable's ImportedEntry embeds it).
+func TestImportedResource_EmbeddedDecodeKeepsOuterFields(t *testing.T) {
+	t.Parallel()
+	var got struct {
+		ImportedResource
+		RemovalPending bool `json:"removal_pending"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(`{"identity":{"address":"a.b"},"attributes":{"k":"v"},"removal_pending":true}`), &got))
+	assert.True(t, got.RemovalPending)
+	assert.Equal(t, "a.b", got.Identity.Address)
+	assert.True(t, got.HasLegacyAttributesOnly())
+}
+
+// TestImportedResource_DecodeResetsLegacyMark pins that decoding a
+// regular row into a value that held a legacy row clears the mark.
+func TestImportedResource_DecodeResetsLegacyMark(t *testing.T) {
+	t.Parallel()
+	var r ImportedResource
+	require.NoError(t, json.Unmarshal([]byte(`{"attributes":{"name":"x"}}`), &r))
+	require.True(t, r.HasLegacyAttributesOnly())
+	require.NoError(t, json.Unmarshal([]byte(`{"attrs":{"name":{"literal":"x"}}}`), &r))
+	assert.False(t, r.HasLegacyAttributesOnly())
 }

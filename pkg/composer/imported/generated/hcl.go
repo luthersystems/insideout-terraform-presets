@@ -33,12 +33,10 @@ func MarshalHCL(into any) ([]byte, error) {
 // Configurable() — i.e. computed-only attributes such as a resource's
 // synthesized `arn`. Terraform rejects a computed attribute supplied
 // inside a `resource {}` block ("Value for unconfigurable attribute"), so
-// the imported-resource emitter must drop them. This mirrors the filter
-// the opaque-Attributes path already applies in composer.emitOpaqueAttrsBody.
+// the imported-resource emitter must drop them.
 //
 // schema is the flat top-level <Type>Schema map (see registry.Lookup); it
-// intentionally does not reach into nested blocks, matching the opaque
-// path's top-level-only behavior. A nil schema disables filtering and is
+// intentionally does not reach into nested blocks. A nil schema disables filtering and is
 // byte-identical to MarshalHCL.
 func MarshalHCLConfigurable(into any, schema map[string]FieldSchema) ([]byte, error) {
 	return marshalHCL(into, schema)

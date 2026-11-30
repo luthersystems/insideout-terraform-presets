@@ -100,13 +100,10 @@ const redactedPlaceholder = "***"
 // produce Action="removed"; resources in new but not old produce
 // Action="added"; same address on both sides with any Tier or attribute
 // difference produces Action="modified". Attribute values are what emit
-// reads (importedDesiredAttrs): typed Attrs when set, otherwise the legacy
-// Attributes map of a row written before Attrs existed. A row moved from one
-// to the other with the same values shows no diff: an expression compares
-// by its constant value or its text, a JSON string by the document it
-// holds, a one-element list by its block, and the typed side's nested
-// blocks and computed-only attributes the legacy row lacks are left out.
-// Attrs that do not decode set ResourceDiff.Error and leave Changes empty.
+// reads (importedDesiredAttrs): the typed Attrs. Equal values show no diff:
+// an expression compares by its constant value or its text, a JSON string by
+// the document it holds, and a one-element list by its block. Attrs that do
+// not decode set ResourceDiff.Error and leave Changes empty.
 //
 // Field-level diffs respect the curated Layer 2 policy for the resource
 // type:
@@ -118,7 +115,7 @@ const redactedPlaceholder = "***"
 //     renderers can show them as graph references rather than scalar edits.
 //   - Sensitive / Redacted fields have From / To replaced with "***" and
 //     Redacted=true. This holds at nested paths too (a block's attribute,
-//     a map entry, a field inside a legacy JSON string): a value whose
+//     a map entry, a field inside a JSON string): a value whose
 //     contents the policy cannot place, but which has a Hidden or redacted
 //     path under it, is redacted whole.
 //   - ChangeRisk, Role, Pillar, and EditPolicy are populated from the
@@ -246,10 +243,7 @@ func removedResourceDiff(ir imported.ImportedResource) ResourceDiff {
 // attribute deltas) — DiffImportedResources skips no-op modifies entirely.
 //
 // Keys emit never writes are left out on both sides (dropUnemittedKeys):
-// they are not in the composed HCL, so a change to them is noise. When
-// exactly one side is a legacy-only row (Attributes and no typed Attrs), the
-// typed side's nested blocks that the legacy side lacks are left out too
-// (dropLegacyUnheldBlocks): the legacy map never stored them.
+// they are not in the composed HCL, so a change to them is noise.
 func modifiedResourceDiff(oldIR, newIR imported.ImportedResource) (ResourceDiff, bool) {
 	rd := ResourceDiff{
 		Address: newIR.Identity.Address,
@@ -268,7 +262,7 @@ func modifiedResourceDiff(oldIR, newIR imported.ImportedResource) (ResourceDiff,
 	oldAttrs, oldErr := importedDesiredAttrs(oldIR)
 	newAttrs, newErr := importedDesiredAttrs(newIR)
 	if oldErr != nil || newErr != nil {
-		if !tierChanged && bytes.Equal(oldIR.Attrs, newIR.Attrs) && reflect.DeepEqual(oldIR.Attributes, newIR.Attributes) {
+		if !tierChanged && bytes.Equal(oldIR.Attrs, newIR.Attrs) {
 			return ResourceDiff{}, false
 		}
 		if newErr != nil {
@@ -277,14 +271,6 @@ func modifiedResourceDiff(oldIR, newIR imported.ImportedResource) (ResourceDiff,
 			rd.Error = diffDecodeError(oldIR, oldErr)
 		}
 		return rd, true
-	}
-	if legacyOnlyRow(oldIR) != legacyOnlyRow(newIR) {
-		tfType := newIR.Identity.Type
-		if legacyOnlyRow(oldIR) {
-			newAttrs = dropLegacyUnheldBlocks(tfType, oldAttrs, newAttrs)
-		} else {
-			oldAttrs = dropLegacyUnheldBlocks(tfType, newAttrs, oldAttrs)
-		}
 	}
 	oldAttrs = dropUnemittedKeys(newIR.Identity.Type, oldAttrs)
 	newAttrs = dropUnemittedKeys(newIR.Identity.Type, newAttrs)
@@ -299,30 +285,9 @@ func diffDecodeError(ir imported.ImportedResource, err error) string {
 	return fmt.Sprintf("decode typed Attrs for %q failed: %s", ir.Identity.Type, err.Error())
 }
 
-// dropLegacyUnheldBlocks returns typed without the nested blocks the
-// legacy map does not have: the legacy map kept only top-level attributes.
-// A key the legacy row had and the typed row lost still shows as a removal,
-// and a configurable attribute only the typed row has as an addition.
-func dropLegacyUnheldBlocks(tfType string, legacy, typed map[string]any) map[string]any {
-	goType, _, ok := generated.Lookup(tfType)
-	if !ok {
-		return typed
-	}
-	blocks := typedBlockFields(goType)
-	out := make(map[string]any, len(typed))
-	for k, v := range typed {
-		if _, inLegacy := legacy[k]; !inLegacy && blocks[k] {
-			continue
-		}
-		out[k] = v
-	}
-	return out
-}
-
 // dropUnemittedKeys returns attrs without the keys emit never writes: id
 // (it belongs in the import block), computed-only attributes, and an empty
-// collection that is not Required (#951). Typed emit and
-// emitOpaqueAttrsBody skip the same keys.
+// collection that is not Required (#951). Typed emit skips the same keys.
 func dropUnemittedKeys(tfType string, attrs map[string]any) map[string]any {
 	_, schema, hasSchema := generated.Lookup(tfType)
 	out := make(map[string]any, len(attrs))
@@ -334,30 +299,11 @@ func dropUnemittedKeys(tfType string, attrs map[string]any) map[string]any {
 			if fs, ok := schema[k]; ok && !fs.Configurable() {
 				continue
 			}
-			if isEmptyOpaqueCollection(v) && !generated.KeepEmptyCollection(schema, k) {
+			if isEmptyPlainCollection(v) && !generated.KeepEmptyCollection(schema, k) {
 				continue
 			}
 		}
 		out[k] = v
-	}
-	return out
-}
-
-// typedBlockFields returns the Terraform names of goType's nested block
-// fields (tf tag option block or blocks).
-func typedBlockFields(goType reflect.Type) map[string]bool {
-	for goType.Kind() == reflect.Pointer {
-		goType = goType.Elem()
-	}
-	out := map[string]bool{}
-	if goType.Kind() != reflect.Struct {
-		return out
-	}
-	for i := 0; i < goType.NumField(); i++ {
-		name, opts, _ := strings.Cut(goType.Field(i).Tag.Get("tf"), ",")
-		if opts == "block" || opts == "blocks" {
-			out[name] = true
-		}
 	}
 	return out
 }
@@ -422,8 +368,8 @@ func appendValueDiffs(diffs []ResourceFieldDiff, polMap policy.Map, nested map[s
 		}
 		return append(diffs, makeFieldDiff(path, stringifyAttr(old), stringifyAttr(new), entry, hasEntry))
 	}
-	// A JSON-string attribute with curated subpaths (the legacy map's form
-	// of push_config and friends) is walked as the object or array it
+	// A JSON-string attribute with curated subpaths (redrive_policy and
+	// friends) is walked as the object or array it
 	// holds, and a one-element list of a block as the block itself.
 	old, new = jsonDocOrSelf(old), jsonDocOrSelf(new)
 	old, new = unwrapSingleton(old, new), unwrapSingleton(new, old)
@@ -495,7 +441,7 @@ func sanitizeAttrValue(polMap policy.Map, logical string, v any) any {
 }
 
 // leafValuesEqual compares two encoded values by value, or by their display
-// text (the legacy map may hold a number as a string).
+// text (a number and its string form compare equal).
 func leafValuesEqual(a, b any) bool {
 	return attrValuesEqual(a, b) || stringifyAttr(a) == stringifyAttr(b)
 }
@@ -620,8 +566,7 @@ func redactionRequired(entry policy.FieldPolicy) bool {
 
 // stringifyAttr renders an attribute value as a stable display string. nil
 // stays as the empty string so the From/To delta correctly shows additions
-// and removals as " → x" / "x → ". A RawExpr renders as its expression text,
-// the form the legacy Attributes map stored references in.
+// and removals as " → x" / "x → ". A RawExpr renders as its expression text.
 func stringifyAttr(v any) string {
 	if v == nil {
 		return ""
@@ -730,8 +675,8 @@ func diffJSONProjection(tfType, parent string, oldVal, newVal any, polMap policy
 	return diffs
 }
 
-// decodeJSONProjection accepts either a Go map (Phase 1 typed Attributes)
-// or a JSON-string (Terraform's wire shape for redrive_policy and friends)
+// decodeJSONProjection accepts either a Go map (an object decoded from
+// typed Attrs) or a JSON-string (Terraform's wire shape for redrive_policy and friends)
 // and returns it as a map[string]any. Returns ok=false on type mismatch or
 // parse failure; callers fall back to raw-parent diffing.
 func decodeJSONProjection(v any) (map[string]any, bool) {

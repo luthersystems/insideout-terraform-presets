@@ -73,10 +73,9 @@ var resourceRefPattern = regexp.MustCompile(`(aws_|google_)[A-Za-z0-9_]+\.[A-Za-
 
 // extractImportedEdges walks every emit-eligible imported resource and
 // returns the cross-tier references its desired attributes carry as
-// expressions. It reads what emit reads (importedDesiredAttrs): typed Attrs
-// when set, where each Value.Expr at the top level or inside a nested block
-// is a reference, and otherwise the legacy Attributes map, where each
-// RawExpr is. A resource whose Attrs do not decode contributes no edges;
+// expressions. It reads what emit reads (importedDesiredAttrs): the typed
+// Attrs, where each Value.Expr at the top level or inside a nested block is
+// a reference. A resource whose Attrs do not decode contributes no edges;
 // extractImportedEdgesWithIssues reports it. The producer of each edge is
 // whatever the expression names (a module call or another flat resource);
 // the consumer is the imported resource itself. ConsumerInput is the

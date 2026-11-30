@@ -19,7 +19,7 @@ import (
 // v6.50.0 stopped resolving a bare bucket name across regions, so a bucket
 // living outside the provider's region fails import with "Cannot import
 // non-existent remote object". regionForImport prefers the enriched true
-// bucket region (Attrs/Attributes — see d4b01e0), so the suffix is reliable
+// bucket region (typed Attrs — see d4b01e0), so the suffix is reliable
 // even though discovery scans tag buckets by scan region (#1860).
 func ForResource(ir imported.ImportedResource) string {
 	id := strings.TrimSpace(ir.Identity.ImportID)
@@ -67,7 +67,6 @@ func terraformType(id imported.ResourceIdentity) string {
 func regionForImport(ir imported.ImportedResource) string {
 	for _, candidate := range []string{
 		typedLiteralString(ir.Attrs, "region"),
-		opaqueString(ir.Attributes["region"]),
 		mapString(ir.Identity.NativeIDs, "region"),
 		ir.Identity.Region,
 	} {
@@ -97,18 +96,6 @@ func typedLiteralString(raw json.RawMessage, key string) string {
 		return ""
 	}
 	return *value.Literal
-}
-
-func opaqueString(v any) string {
-	switch value := v.(type) {
-	case string:
-		return value
-	case map[string]any:
-		if literal, ok := value["literal"].(string); ok {
-			return literal
-		}
-	}
-	return ""
 }
 
 func mapString(m map[string]string, key string) string {

@@ -8,66 +8,11 @@ import (
 	"github.com/luthersystems/insideout-terraform-presets/pkg/composer/imported"
 )
 
-// requireNoLegacyAttributes fails when genconfig wrote the deprecated
-// Attributes map for a type that has a typed model (#921).
-func requireNoLegacyAttributes(t *testing.T, ir imported.ImportedResource) {
-	t.Helper()
-	if ir.Attributes != nil {
-		t.Errorf("Attributes must stay unset for a type with a typed model; got %v", ir.Attributes)
-	}
-}
-
-// TestExtractAttributes_JSONEncodePolicyEvaluates pins the #652 fix on
-// the legacy Attributes path (a type with no typed model): a JSON-string
-// attribute that `terraform plan -generate-config-out` renders as a
-// jsonencode({...}) call must be captured as a valid JSON string, not as
-// the literal source text "jsonencode({...})". Capturing the text made the
-// composer re-quote it into `policy = "jsonencode({...})"`, which terraform
-// plan rejects with `"policy" contains an invalid JSON policy: not a JSON
-// object`.
-func TestExtractAttributes_JSONEncodePolicyEvaluates(t *testing.T) {
-	t.Parallel()
-	in := []byte(`resource "aws_unmodeled_policy" "x" {
-  name = "alpha"
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = ["s3:GetObject"]
-      Resource = "arn:aws:s3:::example-bucket/*"
-    }]
-  })
-}
-`)
-	out, err := extractAttributes(in, []imported.ImportedResource{
-		{Identity: imported.ResourceIdentity{Address: "aws_unmodeled_policy.x"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacy := out[0].Attributes
-	policy, ok := legacy["policy"].(string)
-	if !ok {
-		t.Fatalf("policy should be a string; got %T = %v", legacy["policy"], legacy["policy"])
-	}
-	if strings.Contains(policy, "jsonencode") {
-		t.Fatalf("policy still carries the jsonencode() source text; the expression was not evaluated:\n%s", policy)
-	}
-	// The captured value must be a valid JSON object.
-	var doc map[string]any
-	if err := json.Unmarshal([]byte(policy), &doc); err != nil {
-		t.Fatalf("captured policy is not valid JSON: %v\n%s", err, policy)
-	}
-	if doc["Version"] != "2012-10-17" {
-		t.Errorf("policy JSON Version = %v, want 2012-10-17", doc["Version"])
-	}
-}
-
 // TestExtractAttributes_JSONEncodeTypedAttrs pins the typed side of #652
 // for the IAM JSON-string attributes, which terraform plan
 // -generate-config-out renders as jsonencode({...}) calls. Typed Attrs keep
 // the call as an expression, which the composer emits unquoted, so
-// terraform evaluates it; the legacy Attributes map stays unset (#921).
+// terraform evaluates it.
 // The resource Type is empty here, as in some callers, so the type comes
 // from the block label.
 func TestExtractAttributes_JSONEncodeTypedAttrs(t *testing.T) {
@@ -98,7 +43,6 @@ resource "aws_iam_role" "r" {
 		t.Fatal(err)
 	}
 	for i, key := range []string{"policy", "assume_role_policy"} {
-		requireNoLegacyAttributes(t, out[i])
 		var typed map[string]map[string]any
 		if err := json.Unmarshal(out[i].Attrs, &typed); err != nil {
 			t.Fatalf("%s: Attrs should decode as typed JSON: %v\n%s", key, err, out[i].Attrs)
@@ -128,7 +72,6 @@ func TestExtractAttributes_ScalarTypes(t *testing.T) {
 	if len(out) != 1 {
 		t.Fatalf("got %d, want 1", len(out))
 	}
-	requireNoLegacyAttributes(t, out[0])
 
 	var typed map[string]map[string]any
 	if err := json.Unmarshal(out[0].Attrs, &typed); err != nil {
@@ -168,7 +111,6 @@ func TestExtractAttributes_PreservesRefAsSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireNoLegacyAttributes(t, out[0])
 
 	var typed map[string]map[string]any
 	if err := json.Unmarshal(out[0].Attrs, &typed); err != nil {
@@ -181,31 +123,28 @@ func TestExtractAttributes_PreservesRefAsSource(t *testing.T) {
 
 // TestExtractAttributes_UnmatchedAddressPreservesExisting pins the
 // safety contract: a manifest entry whose address doesn't appear in the
-// generated HCL keeps its existing Attributes. A mutation that always
-// blanks Attributes would silently drop hand-edits between runs.
+// generated HCL keeps its existing Attrs. A mutation that always blanks
+// Attrs would silently drop hand-edits between runs.
 func TestExtractAttributes_UnmatchedAddressPreservesExisting(t *testing.T) {
 	t.Parallel()
 	preserve := imported.ImportedResource{
-		Identity:   imported.ResourceIdentity{Address: "aws_sqs_queue.notinhcl"},
-		Attributes: map[string]any{"name": "preserved"},
+		Identity: imported.ResourceIdentity{Address: "aws_sqs_queue.notinhcl"},
+		Attrs:    json.RawMessage(`{"name":{"literal":"preserved"}}`),
 	}
 	out, err := extractAttributes([]byte(`# empty file`), []imported.ImportedResource{preserve})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out[0].Attributes["name"] != "preserved" {
-		t.Errorf("Attributes for unmatched address must be preserved; got %v", out[0].Attributes)
+	if string(out[0].Attrs) != string(preserve.Attrs) {
+		t.Errorf("Attrs for unmatched address must be preserved; got %s", out[0].Attrs)
 	}
 }
 
-// TestExtractAttributes_UnmodeledTypeKeepsLegacyAttributes pins the one
-// case genconfig still writes the deprecated Attributes map: a type with no
-// typed model, where it is the only place the desired state can go (#921).
-// It also pins the legacy decoding rules there: list literals decode to a
-// Go []any (via cty -> JSON), and a reference is kept as its source text. A
-// mutation that took the source-text fallback for everything would store
-// the raw "[\"a\", \"b\"]" string instead of a slice.
-func TestExtractAttributes_UnmodeledTypeKeepsLegacyAttributes(t *testing.T) {
+// TestExtractAttributes_UnmodeledTypeGetsNoDesiredState pins that a type
+// with no typed model gets no desired state: ImportedResource has no untyped
+// attribute bag since #921, so there is nowhere to put it.
+// reportUntypedAttrs warns about such a resource (TestReportUntypedAttrs).
+func TestExtractAttributes_UnmodeledTypeGetsNoDesiredState(t *testing.T) {
 	t.Parallel()
 	in := []byte(`resource "aws_unmodeled_thing" "x" {
   tags_keys  = ["a", "b", "c"]
@@ -217,17 +156,6 @@ func TestExtractAttributes_UnmodeledTypeKeepsLegacyAttributes(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	legacy := out[0].Attributes
-	got, ok := legacy["tags_keys"].([]any)
-	if !ok {
-		t.Fatalf("tags_keys should decode to []any; got %T = %v", legacy["tags_keys"], legacy["tags_keys"])
-	}
-	if len(got) != 3 || got[0] != "a" || got[2] != "c" {
-		t.Errorf("tags_keys = %v, want [a b c]", got)
-	}
-	if legacy["kms_key_id"] != "aws_kms_key.foo.arn" {
-		t.Errorf("kms_key_id = %v, want the reference source text", legacy["kms_key_id"])
 	}
 	if len(out[0].Attrs) != 0 {
 		t.Errorf("a type with no model cannot have typed Attrs; got %s", out[0].Attrs)
@@ -256,8 +184,8 @@ func TestExtractAttributes_ReturnedSliceIsCopy(t *testing.T) {
 }
 
 // TestReportUntypedAttrs pins that an attribute or block in generated.tf the
-// typed model has no field for is reported, so typed Attrs never drop a
-// value silently (#921).
+// typed model has no field for is reported, and that a resource whose type
+// has no model gets one warning, so no value is dropped silently (#921).
 func TestReportUntypedAttrs(t *testing.T) {
 	t.Parallel()
 	in := []byte(`resource "aws_sqs_queue" "x" {
@@ -291,7 +219,10 @@ resource "aws_unmodeled_thing" "y" {
 			t.Errorf("report should not name %q:\n%s", unwanted, got)
 		}
 	}
-	if strings.Contains(got, "aws_unmodeled_thing") {
-		t.Errorf("report should not name the unmodeled type:\n%s", got)
+	if !strings.Contains(got, "aws_unmodeled_thing.y: aws_unmodeled_thing has no typed model") {
+		t.Errorf("report should warn once about the unmodeled type:\n%s", got)
+	}
+	if strings.Contains(got, "aws_unmodeled_thing.y: anything") {
+		t.Errorf("report should not list the unmodeled type's attributes:\n%s", got)
 	}
 }

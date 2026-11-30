@@ -86,10 +86,10 @@ func TestComposeStackWithIssues_ProvenanceConflict(t *testing.T) {
 			Address: "aws_dynamodb_table.t", ImportID: "t",
 		},
 		Tier: imported.TierImportedFlat,
-		Attributes: map[string]any{
+		Attrs: typedAttrs("aws_dynamodb_table", map[string]any{
 			"name": "t",
 			"tags": map[string]any{"InsideOutImportProject": "io-other"},
-		},
+		}),
 	}
 
 	c := newTestClient()
@@ -167,10 +167,10 @@ func TestComposeStackWithIssues_ForceTakeoverSuppresses(t *testing.T) {
 					Address: "aws_dynamodb_table.t", ImportID: "t",
 				},
 				Tier: imported.TierImportedFlat,
-				Attributes: map[string]any{
+				Attrs: typedAttrs("aws_dynamodb_table", map[string]any{
 					"name": "t",
 					"tags": map[string]any{"InsideOutImportProject": "io-other"},
-				},
+				}),
 				ForceTakeover: &imported.ForceTakeover{
 					Actor:         "sam@luthersystems.com",
 					Reason:        "session merge after #173 ramp",
@@ -237,8 +237,8 @@ func TestComposeStackWithIssues_ProvenanceSkippedAdvisory(t *testing.T) {
 					Cloud: "aws", Type: "aws_dynamodb_table",
 					Address: "aws_dynamodb_table.t", ImportID: "3",
 				},
-				Tier:       imported.TierImportedFlat,
-				Attributes: map[string]any{"name": "t", "hash_key": "id"},
+				Tier:  imported.TierImportedFlat,
+				Attrs: typedAttrs("aws_dynamodb_table", map[string]any{"name": "t", "hash_key": "id"}),
 			},
 		},
 	})
@@ -288,10 +288,10 @@ func TestComposeStackWithIssues_Imported_AWS(t *testing.T) {
 					ImportID: "users",
 				},
 				Tier: imported.TierImportedConformant,
-				Attributes: map[string]any{
+				Attrs: typedAttrs("aws_dynamodb_table", map[string]any{
 					"name":     "users",
 					"hash_key": "id",
-				},
+				}),
 			},
 		},
 	})
@@ -678,8 +678,8 @@ func TestEmitImportedTF_ProducesValidHCL(t *testing.T) {
 			Identity: imported.ResourceIdentity{
 				Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.x", ImportID: "x",
 			},
-			Tier:       imported.TierImportedFlat,
-			Attributes: map[string]any{"name": "x"},
+			Tier:  imported.TierImportedFlat,
+			Attrs: typedAttrs("aws_sqs_queue", map[string]any{"name": "x"}),
 		},
 	}, EmitImportedOpts{})
 	require.NotEmpty(t, out)
@@ -712,10 +712,10 @@ func TestComposeStackWithIssues_CrossTierWiring_RoundTrip(t *testing.T) {
 					ImportID: "users",
 				},
 				Tier: imported.TierImportedFlat,
-				Attributes: map[string]any{
+				Attrs: typedAttrs("aws_dynamodb_table", map[string]any{
 					"name":     "users",
 					"hash_key": "id",
-				},
+				}),
 			},
 			{
 				Identity: imported.ResourceIdentity{
@@ -725,12 +725,12 @@ func TestComposeStackWithIssues_CrossTierWiring_RoundTrip(t *testing.T) {
 					ImportID: "api",
 				},
 				Tier: imported.TierImportedFlat,
-				Attributes: map[string]any{
+				Attrs: typedAttrs("aws_lambda_function", map[string]any{
 					"function_name": "api",
 					"role":          "arn:aws:iam::123456789012:role/api",
 					// Cross-tier reference: api Lambda reads users table ARN.
 					"description": RawExpr{Expr: "aws_dynamodb_table.users.arn"},
-				},
+				}),
 			},
 		},
 	})
@@ -776,11 +776,11 @@ func TestComposeStackWithIssues_CrossTierWiring_DanglingFlagged(t *testing.T) {
 					ImportID: "api",
 				},
 				Tier: imported.TierImportedFlat,
-				Attributes: map[string]any{
+				Attrs: typedAttrs("aws_lambda_function", map[string]any{
 					"function_name": "api",
 					"role":          "arn:aws:iam::123456789012:role/api",
 					"description":   RawExpr{Expr: "aws_dynamodb_table.absent.arn"},
-				},
+				}),
 			},
 		},
 	})

@@ -98,7 +98,7 @@ func TestProvenancePipelineMatrix(t *testing.T) {
 		// type (aws_sqs_queue) would keep every assertion green across such
 		// a reorder and pin nothing.
 		ir := mkIR("aws_api_gateway_stage", "aws_api_gateway_stage.s")
-		// Discover-only shape: Attrs and Attributes empty.
+		// Discover-only shape: Attrs empty.
 		ir.Identity.Tags = foreignStamp
 
 		res, addrIssues := compose(t, ir)
