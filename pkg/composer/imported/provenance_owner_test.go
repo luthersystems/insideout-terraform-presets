@@ -248,20 +248,19 @@ func TestProvenanceOwner_GatesAndNoClaim(t *testing.T) {
 			"same shape compose drops through the already-imported channel")
 	})
 
-	t.Run("untaggable type: desired-state legs stay gated", func(t *testing.T) {
+	t.Run("untaggable instance: desired-state legs stay gated", func(t *testing.T) {
 		t.Parallel()
-		// The compose-time validator skips untaggable types, so the
+		// The compose-time validator skips untaggable resources, so the
 		// desired-state legs mirror it — there is no emitter-writable
-		// attribute NAME to read a tags/labels claim under.
-		ir := ImportedResource{
-			Identity: ResourceIdentity{
-				Cloud: "gcp", Type: "google_compute_network",
-				Address: "google_compute_network.vpc", ImportID: "vpc",
-			},
-			Tier: TierImportedFlat,
-			Attrs: []byte(`{"name":{"literal":"vpc"},` +
-				`"labels":{"` + GCPLabelKeyImportProject + `":{"literal":"io-foreign"}}}`),
-		}
+		// attribute NAME to read a tags/labels claim under. The fixture is
+		// a service-managed instance of a type whose typed model HAS tags,
+		// so the Attrs claim decodes and only the TaggableAttr gate keeps
+		// it from reading. (A type with no tags field cannot hold the claim
+		// in typed Attrs at all, so it would pass without the gate.)
+		fx := provClouds[0]
+		ir := fx.ir()
+		ir.Identity.ServiceManagedBy = "autoscaling.amazonaws.com"
+		ir.Attrs = fx.attrsJSON(t, map[string]string{fx.projectKey: "io-foreign", fx.sessionKey: fx.session})
 		_, _, ok := ProvenanceOwner(ir)
 		assert.False(t, ok, "untaggable desired-state claim must not read (validator parity)")
 	})
