@@ -49,7 +49,7 @@ import (
 //     record attesting plan review (decision #42; Unknown follows the
 //     MayReplace workflow).
 //   - imported_resource_field_edit_reimport_conflict — the resource's
-//     current desired Attributes value at this path no longer matches the
+//     current desired Attrs value at this path no longer matches the
 //     FieldEdit's NewValue. A re-import or other writer overwrote the
 //     pending edit (decision #19); the operator must accept cloud, keep the
 //     edit, or abort.
@@ -279,8 +279,8 @@ func approvalCompletenessIssue(issueField, path string, ap *imported.FieldEditAp
 // re-import (or other writer) clobbered the pending edit; per decision #19
 // the operator must explicitly resolve before apply.
 //
-// The desired value is what emit reads (importedDesiredAttrs): typed Attrs
-// when set, else the legacy Attributes map. It is passed through
+// The desired value is what emit reads (importedDesiredAttrs): the typed
+// Attrs. It is passed through
 // comparableAttrValue: at any depth an expression of constants
 // (jsonencode({...})) compares by its evaluated value, and any other
 // expression by its source text, the form a FieldEdit holds. Two JSON

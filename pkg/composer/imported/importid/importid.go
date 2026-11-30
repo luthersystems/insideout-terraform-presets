@@ -19,7 +19,7 @@ import (
 // v6.50.0 stopped resolving a bare bucket name across regions, so a bucket
 // living outside the provider's region fails import with "Cannot import
 // non-existent remote object". regionForImport prefers the enriched true
-// bucket region (Attrs/Attributes — see d4b01e0), so the suffix is reliable
+// bucket region (typed Attrs — see d4b01e0), so the suffix is reliable
 // even though discovery scans tag buckets by scan region (#1860).
 func ForResource(ir imported.ImportedResource) string {
 	id := strings.TrimSpace(ir.Identity.ImportID)

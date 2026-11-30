@@ -156,10 +156,10 @@ var resourceTypeFixups = map[string]func(*hclwrite.Block){
 //
 // Why the rules are pinned: we adopt the default NACL for provenance
 // tagging, not to manage its rules. Terraform must never strip the live
-// allow-all rule_no 100 in each direction. Rows stored with only scalar
-// Attributes emit no egress/ingress blocks, so without the pin terraform
-// would plan to delete the live rules (before: [rule 100] -> after: []).
-// Rows with typed Attrs (#947) emit the blocks, but the pin stays: it is
+// allow-all rule_no 100 in each direction. A row whose Attrs carry no
+// egress/ingress emits no blocks, so without the pin terraform would plan
+// to delete the live rules (before: [rule 100] -> after: []). Rows whose
+// Attrs carry the rules (#947) emit the blocks, but the pin stays: it is
 // the same safety rule for every row, and the policy marks the rule sets
 // as never editable for that reason. The first-import validator then sees
 // only tag/label repair.
