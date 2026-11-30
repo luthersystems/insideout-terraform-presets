@@ -28,9 +28,9 @@ func TestDiffImportedResources_EmptyMarshalsAsArray(t *testing.T) {
 	// out, modifiedResourceDiff returns (_, false), and the diff slice
 	// stays empty. The other three cases short-circuit earlier paths.
 	hiddenOldOnly := sampleSQS("q", 30)
-	hiddenOldOnly.Attributes["tags"] = map[string]any{"Project": "before"}
+	setTypedAttr(&hiddenOldOnly, "tags", map[string]any{"Project": "before"})
 	hiddenNewOnly := sampleSQS("q", 30)
-	hiddenNewOnly.Attributes["tags"] = map[string]any{"Project": "after"}
+	setTypedAttr(&hiddenNewOnly, "tags", map[string]any{"Project": "after"})
 
 	cases := map[string][2][]imported.ImportedResource{
 		"both nil":          {nil, nil},
@@ -176,9 +176,9 @@ func TestDiffImportedResources_HiddenFieldsOmitted(t *testing.T) {
 	requirePolicyEntry(t, "aws_sqs_queue", "tags", policy.FieldPolicy{Visibility: policy.VisibilityHidden})
 
 	old := sampleSQS("q", 30)
-	old.Attributes["tags"] = map[string]any{"Project": "before"}
+	setTypedAttr(&old, "tags", map[string]any{"Project": "before"})
 	new := sampleSQS("q", 30)
-	new.Attributes["tags"] = map[string]any{"Project": "after"}
+	setTypedAttr(&new, "tags", map[string]any{"Project": "after"})
 
 	diffs := DiffImportedResources(
 		[]imported.ImportedResource{old},
@@ -195,10 +195,10 @@ func TestDiffImportedResources_VisibleAndHiddenInSameResource(t *testing.T) {
 	requirePolicyEntry(t, "aws_sqs_queue", "tags", policy.FieldPolicy{Visibility: policy.VisibilityHidden})
 
 	old := sampleSQS("q", 30)
-	old.Attributes["tags"] = map[string]any{"Project": "before"}
+	setTypedAttr(&old, "tags", map[string]any{"Project": "before"})
 
 	new := sampleSQS("q", 60)
-	new.Attributes["tags"] = map[string]any{"Project": "after"}
+	setTypedAttr(&new, "tags", map[string]any{"Project": "after"})
 
 	diffs := DiffImportedResources(
 		[]imported.ImportedResource{old},
@@ -257,18 +257,18 @@ func TestDiffImportedResources_HiddenSensitiveFilteredEndToEnd(t *testing.T) {
 		Visibility:  policy.VisibilityHidden,
 		Sensitivity: policy.SensitivitySensitive,
 	})
-	const oldSecret = "DB_PASSWORD=old-leaks-this"
-	const newSecret = "DB_PASSWORD=new-leaks-this-too"
+	const oldSecret = "old-leaks-this"
+	const newSecret = "new-leaks-this-too"
 
 	old := imported.ImportedResource{
 		Identity: imported.ResourceIdentity{
 			Cloud: "aws", Type: "aws_lambda_function", Address: "aws_lambda_function.f", ImportID: "f",
 		},
-		Tier:       imported.TierImportedFlat,
-		Attributes: map[string]any{"environment.variables": oldSecret},
+		Tier:  imported.TierImportedFlat,
+		Attrs: typedAttrs("aws_lambda_function", map[string]any{"environment": []any{map[string]any{"variables": map[string]any{"DB_PASSWORD": oldSecret}}}}),
 	}
 	new := old
-	new.Attributes = map[string]any{"environment.variables": newSecret}
+	new.Attrs = typedAttrs("aws_lambda_function", map[string]any{"environment": []any{map[string]any{"variables": map[string]any{"DB_PASSWORD": newSecret}}}})
 
 	diffs := DiffImportedResources([]imported.ImportedResource{old}, []imported.ImportedResource{new})
 	require.Empty(t, diffs, "Hidden filter must drop sensitive fields end-to-end")
@@ -304,14 +304,14 @@ func TestDiffImportedResources_VisibleRedactedEndToEnd(t *testing.T) {
 			Cloud: "gcp", Type: "google_pubsub_subscription", Address: "google_pubsub_subscription.s", ImportID: "s",
 		},
 		Tier: imported.TierImportedFlat,
-		Attributes: map[string]any{
-			"push_config": `{"attributes":{"x-goog-version":"` + oldSecret + `"}}`,
-		},
+		Attrs: typedAttrs("google_pubsub_subscription", map[string]any{
+			"push_config": []any{map[string]any{"attributes": map[string]any{"x-goog-version": oldSecret}}},
+		}),
 	}
 	new := old
-	new.Attributes = map[string]any{
-		"push_config": `{"attributes":{"x-goog-version":"` + newSecret + `"}}`,
-	}
+	new.Attrs = typedAttrs("google_pubsub_subscription", map[string]any{
+		"push_config": []any{map[string]any{"attributes": map[string]any{"x-goog-version": newSecret}}},
+	})
 
 	diffs := DiffImportedResources([]imported.ImportedResource{old}, []imported.ImportedResource{new})
 	require.Len(t, diffs, 1)
@@ -354,9 +354,9 @@ func TestDiffImportedResources_RelationshipOnlyFlagged(t *testing.T) {
 		Edit: policy.EditRelationshipOnly,
 	})
 	oldIR := sampleSQS("q", 30)
-	oldIR.Attributes["kms_master_key_id"] = "alias/aws/sqs"
+	setTypedAttr(&oldIR, "kms_master_key_id", "alias/aws/sqs")
 	newIR := sampleSQS("q", 30)
-	newIR.Attributes["kms_master_key_id"] = "alias/custom"
+	setTypedAttr(&newIR, "kms_master_key_id", "alias/custom")
 
 	diffs := DiffImportedResources(
 		[]imported.ImportedResource{oldIR},
@@ -381,11 +381,11 @@ func TestDiffImportedResources_ChangeRiskCarriedOnFieldDiff(t *testing.T) {
 		Identity: imported.ResourceIdentity{
 			Cloud: "aws", Type: "aws_lambda_function", Address: "aws_lambda_function.f", ImportID: "f",
 		},
-		Tier:       imported.TierImportedFlat,
-		Attributes: map[string]any{"architectures": []any{"x86_64"}},
+		Tier:  imported.TierImportedFlat,
+		Attrs: typedAttrs("aws_lambda_function", map[string]any{"architectures": []any{"x86_64"}}),
 	}
 	newIR := oldIR
-	newIR.Attributes = map[string]any{"architectures": []any{"arm64"}}
+	newIR.Attrs = typedAttrs(newIR.Identity.Type, map[string]any{"architectures": []any{"arm64"}})
 	diffs := DiffImportedResources([]imported.ImportedResource{oldIR}, []imported.ImportedResource{newIR})
 	require.Len(t, diffs, 1)
 	require.Len(t, diffs[0].Changes, 1)
@@ -404,9 +404,9 @@ func TestDiffImportedResources_JSONProjectionExpanded(t *testing.T) {
 	// Mutating only the maxReceiveCount sub-field should produce one diff
 	// at the projection path, not one at the raw parent.
 	oldIR := sampleSQS("q", 30)
-	oldIR.Attributes["redrive_policy"] = `{"deadLetterTargetArn":"arn:aws:sqs:::dlq","maxReceiveCount":3}`
+	setTypedAttr(&oldIR, "redrive_policy", `{"deadLetterTargetArn":"arn:aws:sqs:::dlq","maxReceiveCount":3}`)
 	newIR := sampleSQS("q", 30)
-	newIR.Attributes["redrive_policy"] = `{"deadLetterTargetArn":"arn:aws:sqs:::dlq","maxReceiveCount":5}`
+	setTypedAttr(&newIR, "redrive_policy", `{"deadLetterTargetArn":"arn:aws:sqs:::dlq","maxReceiveCount":5}`)
 
 	diffs := DiffImportedResources(
 		[]imported.ImportedResource{oldIR},
@@ -438,9 +438,9 @@ func TestDiffImportedResources_JSONProjectionParseFallback(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			oldIR := sampleSQS("q", 30)
-			oldIR.Attributes["redrive_policy"] = tc.old
+			setTypedAttr(&oldIR, "redrive_policy", tc.old)
 			newIR := sampleSQS("q", 30)
-			newIR.Attributes["redrive_policy"] = tc.new
+			setTypedAttr(&newIR, "redrive_policy", tc.new)
 
 			diffs := DiffImportedResources(
 				[]imported.ImportedResource{oldIR},
@@ -481,8 +481,8 @@ func TestDiffImportedResources_StableOrdering(t *testing.T) {
 	// returned data, not its JSON projection.
 	mk := func(suffix string, vt int, kms string) imported.ImportedResource {
 		ir := sampleSQS(suffix, vt)
-		ir.Attributes["kms_master_key_id"] = kms
-		ir.Attributes["delay_seconds"] = 10
+		setTypedAttr(&ir, "kms_master_key_id", kms)
+		setTypedAttr(&ir, "delay_seconds", 10)
 		return ir
 	}
 	old := []imported.ImportedResource{
@@ -502,26 +502,22 @@ func TestDiffImportedResources_StableOrdering(t *testing.T) {
 	}
 }
 
-func TestDiffImportedResources_NoPolicyForType(t *testing.T) {
+// TestDiffAttributeMaps_NoPolicyForType pins the field diff for a type with
+// no curated policy. Every type with a typed model has a policy, and a
+// resource of a type with no model carries no Attrs, so this calls
+// diffAttributeMaps directly.
+func TestDiffAttributeMaps_NoPolicyForType(t *testing.T) {
 	t.Parallel()
 	// aws_glacier_vault is the uncurated stand-in — pivoted from
 	// aws_cloudtrail, which entered the curated set via #482 drift
 	// coverage bundle 4.
-	old := imported.ImportedResource{
-		Identity: imported.ResourceIdentity{
-			Cloud: "aws", Type: "aws_glacier_vault", Address: "aws_glacier_vault.t", ImportID: "t",
-		},
-		Tier:       imported.TierImportedFlat,
-		Attributes: map[string]any{"description": "old"},
-	}
-	new := old
-	new.Attributes = map[string]any{"description": "new"}
 	require.False(t, hasPolicy("aws_glacier_vault"), "test premise: aws_glacier_vault uncurated")
 
-	diffs := DiffImportedResources([]imported.ImportedResource{old}, []imported.ImportedResource{new})
-	require.Len(t, diffs, 1)
-	require.Len(t, diffs[0].Changes, 1)
-	c := diffs[0].Changes[0]
+	changes := diffAttributeMaps("aws_glacier_vault",
+		map[string]any{"description": "old"},
+		map[string]any{"description": "new"})
+	require.Len(t, changes, 1)
+	c := changes[0]
 	assert.Equal(t, "description", c.Path)
 	assert.Empty(t, c.Role)
 	assert.Empty(t, c.EditPolicy)
@@ -597,10 +593,10 @@ func sampleSQS(suffix string, visibilityTimeout int) imported.ImportedResource {
 			ImportID: "https://sqs.us-east-1.amazonaws.com/123/" + suffix,
 		},
 		Tier: imported.TierImportedFlat,
-		Attributes: map[string]any{
+		Attrs: typedAttrs("aws_sqs_queue", map[string]any{
 			"name":                       suffix,
 			"visibility_timeout_seconds": visibilityTimeout,
-		},
+		}),
 	}
 }
 

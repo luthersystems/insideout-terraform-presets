@@ -91,11 +91,11 @@ func TestDiffAttributeMaps_NestedPolicyGuard(t *testing.T) {
 			}
 			newMap, _ := plainAtPath(goType, strings.Split(path, "."), diffSecretSentinel+"-new")
 			checked++
-			// The legacy map may hold the top-level value as a JSON string
-			// of the object or of a one-element array, or as any other
-			// scalar. Every pair of forms must stay redacted.
-			oldForms := legacyForms(t, oldMap)
-			newForms := legacyForms(t, newMap)
+			// diffAttributeMaps also accepts the top-level value as a JSON
+			// string of the object or of a one-element array, or as any
+			// other scalar. Every pair of forms must stay redacted.
+			oldForms := valueForms(t, oldMap)
+			newForms := valueForms(t, newMap)
 			for oldName, o := range oldForms {
 				for newName, n := range newForms {
 					for name, pair := range map[string][2]map[string]any{
@@ -115,11 +115,11 @@ func TestDiffAttributeMaps_NestedPolicyGuard(t *testing.T) {
 	require.Positive(t, checked, "the guard must check at least one nested entry")
 }
 
-// legacyForms returns m (one top-level key) in each form the legacy
-// Attributes map may hold its value: as typed decoding gives it, as a JSON
-// string of the object, as a JSON string of a one-element array, and as an
-// opaque scalar.
-func legacyForms(t *testing.T, m map[string]any) map[string]map[string]any {
+// valueForms returns m (one top-level key) in each form diffAttributeMaps
+// accepts for its value: as typed decoding gives it, as a JSON string of
+// the object, as a JSON string of a one-element array, and as a plain
+// scalar.
+func valueForms(t *testing.T, m map[string]any) map[string]map[string]any {
 	t.Helper()
 	out := map[string]map[string]any{"typed": m}
 	for k, v := range m {
@@ -143,7 +143,7 @@ func legacyForms(t *testing.T, m map[string]any) map[string]map[string]any {
 }
 
 // TestDiffAttributeMaps_SingletonListEqualsMap pins that a one-element list
-// of a block compares equal to the block itself, in any legacy form, so a
+// of a block compares equal to the block itself, in any form, so a
 // row moved between the forms shows no diff.
 func TestDiffAttributeMaps_SingletonListEqualsMap(t *testing.T) {
 	t.Parallel()
@@ -210,60 +210,6 @@ func plainFieldValue(t reflect.Type, rest []string, leaf string) (any, bool) {
 	return leaf, true
 }
 
-// TestDiffImportedResources_LegacyToTypedNormalized pins that moving a row
-// from Attributes to typed Attrs with the same values shows no diff, when
-// typed Attrs keeps jsonencode() as an expression, carries a nested
-// reference, and has nested blocks the legacy map never stored.
-func TestDiffImportedResources_LegacyToTypedNormalized(t *testing.T) {
-	t.Parallel()
-	legacy := imported.ImportedResource{
-		Identity: imported.ResourceIdentity{Address: "aws_iam_role.r", Type: "aws_iam_role", Cloud: "aws"},
-		Tier:     imported.TierImportedFlat,
-		Attributes: map[string]any{
-			"name":               "r",
-			"assume_role_policy": `{"Statement":[{"Action":"sts:AssumeRole"}],"Version":"2012-10-17"}`,
-		},
-	}
-	typed := legacy
-	typed.Attributes = nil
-	typed.Attrs = json.RawMessage(`{
-		"name": {"literal": "r"},
-		"assume_role_policy": {"expr": "jsonencode({\n  Version = \"2012-10-17\"\n  Statement = [{ Action = \"sts:AssumeRole\" }]\n})"},
-		"inline_policy": [{"name": {"literal": "p"}, "policy": {"expr": "aws_iam_policy.p.policy"}}]
-	}`)
-	require.Empty(t, DiffImportedResources([]imported.ImportedResource{legacy}, []imported.ImportedResource{typed}))
-}
-
-// TestDiffImportedResources_LegacyToTypedKeepsRealChanges pins that moving a
-// row between Attributes and typed Attrs hides only the keys the legacy map
-// could not hold (nested blocks, computed-only values genconfig never wrote).
-// A key the legacy row had and the typed row lost is a removal, and a
-// configurable key only the typed row has is an addition.
-func TestDiffImportedResources_LegacyToTypedKeepsRealChanges(t *testing.T) {
-	t.Parallel()
-	legacy := imported.ImportedResource{
-		Identity:   imported.ResourceIdentity{Address: "aws_iam_role.r", Type: "aws_iam_role", Cloud: "aws"},
-		Tier:       imported.TierImportedFlat,
-		Attributes: map[string]any{"name": "r", "description": "d"},
-	}
-	typed := legacy
-	typed.Attributes = nil
-	typed.Attrs = json.RawMessage(`{
-		"name": {"literal": "r"},
-		"arn": {"literal": "arn:aws:iam::123456789012:role/r"},
-		"max_session_duration": {"literal": 7200},
-		"inline_policy": [{"name": {"literal": "p"}, "policy": {"literal": "{}"}}]
-	}`)
-	for name, pair := range map[string][2]imported.ImportedResource{
-		"legacy to typed": {legacy, typed},
-		"typed to legacy": {typed, legacy},
-	} {
-		diffs := DiffImportedResources([]imported.ImportedResource{pair[0]}, []imported.ImportedResource{pair[1]})
-		require.Len(t, diffs, 1, name)
-		require.Equal(t, []string{"description", "max_session_duration"}, fieldPaths(diffs[0].Changes), name)
-	}
-}
-
 // TestDiffImportedResources_NestedRawExprAsText pins that a nested
 // expression renders as its source text, not {"Expr":...}.
 func TestDiffImportedResources_NestedRawExprAsText(t *testing.T) {
@@ -281,10 +227,9 @@ func TestDiffImportedResources_NestedRawExprAsText(t *testing.T) {
 
 func badAttrsSQS() imported.ImportedResource {
 	return imported.ImportedResource{
-		Identity:   imported.ResourceIdentity{Address: "aws_sqs_queue.q", Type: "aws_sqs_queue", Cloud: "aws"},
-		Tier:       imported.TierImportedFlat,
-		Attributes: map[string]any{"visibility_timeout_seconds": float64(30)},
-		Attrs:      json.RawMessage(`{"visibility_timeout_seconds": "not-an-envelope"}`),
+		Identity: imported.ResourceIdentity{Address: "aws_sqs_queue.q", Type: "aws_sqs_queue", Cloud: "aws"},
+		Tier:     imported.TierImportedFlat,
+		Attrs:    json.RawMessage(`{"visibility_timeout_seconds": "not-an-envelope"}`),
 		FieldEdits: map[string]imported.FieldEdit{
 			"visibility_timeout_seconds": {Source: imported.SourceAgent, EditedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), OldValue: float64(30), NewValue: float64(60)},
 		},
@@ -301,8 +246,8 @@ func TestDiffImportedResources_ReportsDecodeError(t *testing.T) {
 }
 
 // TestValidateImportedResourceAuthorization_ReportsDecodeError pins that the
-// re-import conflict check reports undecodable Attrs instead of reading the
-// legacy map.
+// re-import conflict check reports undecodable Attrs instead of treating the
+// row as empty.
 func TestValidateImportedResourceAuthorization_ReportsDecodeError(t *testing.T) {
 	t.Parallel()
 	issues := ValidateImportedResourceAuthorization("aws", []imported.ImportedResource{badAttrsSQS()})
@@ -324,23 +269,6 @@ func hasIssueCode(issues []ValidationIssue, code string) bool {
 		}
 	}
 	return false
-}
-
-// TestEvaluateReimportConflict_ReadsAttrsAlone pins that a row with both
-// Attrs and Attributes reads Attrs alone, as emit does: a key only
-// Attributes has is not desired state.
-func TestEvaluateReimportConflict_ReadsAttrsAlone(t *testing.T) {
-	t.Parallel()
-	ir := typedSQS(t, "q", 30, "")
-	ir.Attributes = map[string]any{"delay_seconds": float64(5), "visibility_timeout_seconds": float64(99)}
-	edit := imported.FieldEdit{Source: imported.SourceAgent, EditedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), NewValue: float64(10)}
-
-	_, conflict := evaluateReimportConflict("f", "delay_seconds", edit, ir)
-	require.False(t, conflict, "delay_seconds is only in Attributes, which emit does not read")
-
-	edit.NewValue = float64(30)
-	_, conflict = evaluateReimportConflict("f", "visibility_timeout_seconds", edit, ir)
-	require.False(t, conflict, "Attrs (30) is the desired value, not Attributes (99)")
 }
 
 // TestEvaluateReimportConflict_JSONEncodeExpr pins that a jsonencode() of
@@ -427,24 +355,6 @@ func TestComposeStack_DecodeIssueOnce(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, n, "issues: %+v", res.Issues)
-}
-
-// TestDiffImportedResources_LegacyToTypedIgnoresUnemittedKeys pins that a
-// row moved between Attributes and Attrs shows no change for a key emit
-// never writes (id, and computed-only attributes such as arn) on either
-// side.
-func TestDiffImportedResources_LegacyToTypedIgnoresUnemittedKeys(t *testing.T) {
-	t.Parallel()
-	legacy := imported.ImportedResource{
-		Identity:   imported.ResourceIdentity{Address: "aws_iam_role.r", Type: "aws_iam_role", Cloud: "aws"},
-		Tier:       imported.TierImportedFlat,
-		Attributes: map[string]any{"name": "r", "arn": "arn:aws:iam::123456789012:role/r", "id": "r"},
-	}
-	typed := legacy
-	typed.Attributes = nil
-	typed.Attrs = json.RawMessage(`{"name": {"literal": "r"}, "id": {"literal": "other"}}`)
-	require.Empty(t, DiffImportedResources([]imported.ImportedResource{legacy}, []imported.ImportedResource{typed}))
-	require.Empty(t, DiffImportedResources([]imported.ImportedResource{typed}, []imported.ImportedResource{legacy}))
 }
 
 // TestDiffAttributeMaps_BlockFormsEqualWithoutPolicy pins that a block
@@ -561,9 +471,4 @@ func TestDiffImportedResources_IgnoresUnemittedKeys(t *testing.T) {
 	oldIR := sqs(`{"name": {"literal": "q"}, "id": {"literal": "a"}, "arn": {"literal": "arn:a"}, "tags": {}}`)
 	newIR := sqs(`{"name": {"literal": "q"}, "id": {"literal": "b"}, "arn": {"literal": "arn:b"}}`)
 	require.Empty(t, DiffImportedResources([]imported.ImportedResource{oldIR}, []imported.ImportedResource{newIR}))
-
-	legacy := newIR
-	legacy.Attrs = nil
-	legacy.Attributes = map[string]any{"name": "q", "tags": map[string]any{}}
-	require.Empty(t, DiffImportedResources([]imported.ImportedResource{legacy}, []imported.ImportedResource{newIR}))
 }

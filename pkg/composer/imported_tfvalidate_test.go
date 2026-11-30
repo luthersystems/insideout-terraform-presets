@@ -155,9 +155,9 @@ func TestImportedTF_TerraformValidate(t *testing.T) {
 			Tier:  imported.TierImportedFlat,
 			Attrs: []byte(`{"name":{"literal":"orders"}}`),
 		},
-		// Opaque-only resources with provider nested blocks. Before #942
-		// the opaque path wrote them as `versioning = [{...}]`, which
-		// validate rejects as "Unsupported argument".
+		// Resources with provider nested blocks. Before #942 the removed
+		// opaque path wrote them as `versioning = [{...}]`, which validate
+		// rejects as "Unsupported argument"; they must emit as blocks.
 		{
 			Identity: imported.ResourceIdentity{
 				Cloud:    "aws",
@@ -166,11 +166,11 @@ func TestImportedTF_TerraformValidate(t *testing.T) {
 				ImportID: "opaque-versioned",
 			},
 			Tier: imported.TierImportedFlat,
-			Attributes: map[string]any{
+			Attrs: typedAttrs("aws_s3_bucket", map[string]any{
 				"bucket":     "opaque-versioned",
 				"tags_all":   map[string]any{},
 				"versioning": []any{map[string]any{"enabled": true, "mfa_delete": false}},
-			},
+			}),
 		},
 		{
 			Identity: imported.ResourceIdentity{
@@ -180,7 +180,7 @@ func TestImportedTF_TerraformValidate(t *testing.T) {
 				ImportID: "acl-1",
 			},
 			Tier: imported.TierImportedFlat,
-			Attributes: map[string]any{
+			Attrs: typedAttrs("aws_default_network_acl", map[string]any{
 				"default_network_acl_id": "acl-1",
 				"tags_all":               map[string]any{},
 				"egress":                 []any{},
@@ -188,7 +188,7 @@ func TestImportedTF_TerraformValidate(t *testing.T) {
 					"rule_no": 100, "action": "allow", "protocol": "-1",
 					"from_port": 0, "to_port": 0, "cidr_block": "0.0.0.0/0",
 				}},
-			},
+			}),
 		},
 	}
 

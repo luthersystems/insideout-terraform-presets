@@ -2,7 +2,6 @@ package reverseimport
 
 import (
 	"encoding/json"
-	"reflect"
 	"testing"
 
 	tfjson "github.com/hashicorp/terraform-json"
@@ -20,10 +19,9 @@ func TestBackfillImportedAttrsFromPlanFillsMissingTypedBlocks(t *testing.T) {
 			ImportID: "luther-state",
 			Region:   "us-east-1",
 		},
-		Tier:       imported.TierImportedFlat,
-		Source:     imported.SourceImporter,
-		Attributes: map[string]any{"bucket": "luther-state", "tags": map[string]any{"Project": "core"}},
-		Attrs:      json.RawMessage(`{"bucket":{"literal":"luther-state"},"tags":{"Project":{"literal":"core"}}}`),
+		Tier:   imported.TierImportedFlat,
+		Source: imported.SourceImporter,
+		Attrs:  json.RawMessage(`{"bucket":{"literal":"luther-state"},"tags":{"Project":{"literal":"core"}}}`),
 	}}
 	plan := &tfjson.Plan{
 		PlannedValues: &tfjson.StateValues{RootModule: &tfjson.StateModule{Resources: []*tfjson.StateResource{{
@@ -65,13 +63,6 @@ func TestBackfillImportedAttrsFromPlanFillsMissingTypedBlocks(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("len(got)=%d, want 1", len(got))
 	}
-	// The backfill writes typed Attrs only; a legacy Attributes map on the
-	// input is left as it was (#921).
-	wantLegacy := map[string]any{"bucket": "luther-state", "tags": map[string]any{"Project": "core"}}
-	if !reflect.DeepEqual(got[0].Attributes, wantLegacy) {
-		t.Fatalf("legacy Attributes must not change: got %#v, want %#v", got[0].Attributes, wantLegacy)
-	}
-
 	decoded, err := generated.UnmarshalAttrs("aws_s3_bucket", got[0].Attrs)
 	if err != nil {
 		t.Fatalf("typed attrs did not decode: %v\n%s", err, got[0].Attrs)

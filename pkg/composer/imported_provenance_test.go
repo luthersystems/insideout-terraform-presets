@@ -417,7 +417,7 @@ func TestInjectProvenance_PreservesImportedAt_ForceTakeoverFreshStamps(t *testin
 		Tier: imported.TierImportedFlat,
 		// Attrs.Tags also carries the old project so the existing-
 		// owner gate in injectProvenance reads it (existingProvenanceProject
-		// reads Attrs/Attributes, not Identity.Tags). Without a valid
+		// reads Attrs, not Identity.Tags). Without a valid
 		// ForceTakeover, the injector would refuse to overwrite — see
 		// TestInjectProvenance_RefusesConflictingProject for that arm.
 		Attrs: []byte(`{"name":{"literal":"q"},"tags":{` +
@@ -524,8 +524,8 @@ func TestInjectProvenance_Idempotent_OnReEmissionWithPriorStamp(t *testing.T) {
 // ONLY, so every recompose of such a resource re-stamped InsideOutImportedAt
 // with a fresh nowFn() value — a tag-only diff on every no-op pass, exactly
 // the churn preserveExistingImportedAt exists to prevent. The unified
-// layer-coherent read (priorProvenanceStamp: Attrs → Attributes →
-// Identity.Tags) must preserve the Attrs-shaped stamp and keep two composes
+// layer-coherent read (priorProvenanceStamp: Attrs → Identity.Tags) must
+// preserve the Attrs-shaped stamp and keep two composes
 // at different wall-clock times byte-identical.
 func TestInjectProvenance_PreservesImportedAt_AttrsShapedPriorStamp(t *testing.T) {
 	t.Parallel()
@@ -1403,9 +1403,9 @@ func TestInjectProvenance_GCPLabelableViaRegistry(t *testing.T) {
 		ir := imported.ImportedResource{
 			Identity: imported.ResourceIdentity{Cloud: "gcp", Type: "google_redis_instance", Address: "google_redis_instance.cache"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
+			Attrs: typedAttrs("google_redis_instance", map[string]any{
 				"name": "cache",
-			},
+			}),
 		}
 		body, _, err := emitTestBody(t, ir)
 		require.NoError(t, err)
@@ -1422,9 +1422,9 @@ func TestInjectProvenance_GCPLabelableViaRegistry(t *testing.T) {
 		ir := imported.ImportedResource{
 			Identity: imported.ResourceIdentity{Cloud: "gcp", Type: "google_kms_key_ring", Address: "google_kms_key_ring.r"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
+			Attrs: typedAttrs("google_kms_key_ring", map[string]any{
 				"name": "r",
-			},
+			}),
 		}
 		body, _, err := emitTestBody(t, ir)
 		require.NoError(t, err)
@@ -1447,9 +1447,9 @@ func TestInjectProvenance_AWSAllowlistFallback(t *testing.T) {
 		ir := imported.ImportedResource{
 			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_kinesis_stream", Address: "aws_kinesis_stream.events"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
+			Attrs: typedAttrs("aws_kinesis_stream", map[string]any{
 				"name": "events",
-			},
+			}),
 		}
 		body, _, err := emitTestBody(t, ir)
 		require.NoError(t, err)
@@ -1466,9 +1466,9 @@ func TestInjectProvenance_AWSAllowlistFallback(t *testing.T) {
 		ir := imported.ImportedResource{
 			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_iam_role_policy", Address: "aws_iam_role_policy.p"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
+			Attrs: typedAttrs("aws_iam_role_policy", map[string]any{
 				"name": "p",
-			},
+			}),
 		}
 		body, _, err := emitTestBody(t, ir)
 		require.NoError(t, err)
@@ -1488,10 +1488,10 @@ func TestInjectProvenance_ConflictRefusesOverwrite(t *testing.T) {
 	ir := imported.ImportedResource{
 		Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_dynamodb_table", Address: "aws_dynamodb_table.t"},
 		Tier:     imported.TierImportedFlat,
-		Attributes: map[string]any{
+		Attrs: typedAttrs("aws_dynamodb_table", map[string]any{
 			"name": "t",
 			"tags": map[string]any{"InsideOutImportProject": "io-other"},
-		},
+		}),
 	}
 	body, _, err := emitTestBody(t, ir)
 	require.NoError(t, err)
@@ -1511,10 +1511,10 @@ func TestInjectProvenance_ValidForceTakeoverOverwrites(t *testing.T) {
 	ir := imported.ImportedResource{
 		Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_dynamodb_table", Address: "aws_dynamodb_table.t"},
 		Tier:     imported.TierImportedFlat,
-		Attributes: map[string]any{
+		Attrs: typedAttrs("aws_dynamodb_table", map[string]any{
 			"name": "t",
 			"tags": map[string]any{"InsideOutImportProject": "io-other"},
-		},
+		}),
 		ForceTakeover: &imported.ForceTakeover{
 			Actor:         "sam@luthersystems.com",
 			Reason:        "session merge after #173 ramp",
@@ -1566,16 +1566,16 @@ func TestInjectProvenance_NoExistingTags(t *testing.T) {
 	require.True(t, mergeArgs.MatchString(s), "merge call shape mismatch in:\n%s", s)
 }
 
-func TestInjectProvenance_OpaqueAttributes(t *testing.T) {
+func TestInjectProvenance_KeepsExistingTags(t *testing.T) {
 	t.Parallel()
 	ir := imported.ImportedResource{
 		Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_dynamodb_table", Address: "aws_dynamodb_table.t"},
 		Tier:     imported.TierImportedFlat,
-		Attributes: map[string]any{
+		Attrs: typedAttrs("aws_dynamodb_table", map[string]any{
 			"name":     "t",
 			"hash_key": "id",
 			"tags":     map[string]any{"Project": "demo"},
-		},
+		}),
 	}
 	body, _, err := emitTestBody(t, ir)
 	require.NoError(t, err)
@@ -1590,7 +1590,7 @@ func TestInjectProvenance_OpaqueAttributes(t *testing.T) {
 // TestInjectProvenance_Deterministic confirms two independent injection
 // passes over the same fresh body produce byte-identical output. This is
 // determinism, not idempotency: injectProvenance is contracted to run on
-// the IR's desired-state body (Attrs / Attributes), never on previously-
+// the IR's desired-state body (Attrs), never on previously-
 // injected HCL. EmitImportedTF guarantees this by always rebuilding the
 // body via emitImportedResourceBody before calling the injector.
 func TestInjectProvenance_Deterministic(t *testing.T) {
@@ -1636,7 +1636,7 @@ func TestInjectProvenance_DoubleInjectionNests(t *testing.T) {
 }
 
 // emitTestBody is a small helper that runs the same body-emission path as
-// EmitImportedTF (typed Attrs → MarshalHCL, opaque → emitOpaqueAttrsBody) so
+// EmitImportedTF (typed Attrs → MarshalHCL) so
 // the injector tests get a realistic input.
 func emitTestBody(t *testing.T, ir imported.ImportedResource) ([]byte, string, error) {
 	t.Helper()

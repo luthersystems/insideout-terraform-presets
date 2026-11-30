@@ -212,9 +212,9 @@ func TestValidateNoUnionCycles_DetectsCrossTierCycle(t *testing.T) {
 	}
 	irs := []imported.ImportedResource{
 		{
-			Identity:   imported.ResourceIdentity{Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.dlq", ImportID: "x"},
-			Tier:       imported.TierImportedFlat,
-			Attributes: map[string]any{"redrive_role_arn": RawExpr{Expr: "module.aws_lambda.role_arn"}},
+			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.dlq", ImportID: "x"},
+			Tier:     imported.TierImportedFlat,
+			Attrs:    typedAttrs("aws_sqs_queue", map[string]any{"redrive_policy": RawExpr{Expr: "module.aws_lambda.role_arn"}}),
 		},
 	}
 
@@ -228,7 +228,7 @@ func TestValidateNoUnionCycles_DetectsCrossTierCycle(t *testing.T) {
 	// -> <producer>.<attr>)`. Either edge of the 2-cycle qualifies; both
 	// shapes are pinned so an argument-swap mutation surfaces.
 	require.Regexp(t,
-		`\(e\.g\. (imported\.aws_sqs_queue\.dlq\.redrive_role_arn -> module\.aws_lambda\.role_arn|aws_lambda\.dlq_arn -> aws_sqs_queue\.dlq\.arn)\)`,
+		`\(e\.g\. (imported\.aws_sqs_queue\.dlq\.redrive_policy -> module\.aws_lambda\.role_arn|aws_lambda\.dlq_arn -> aws_sqs_queue\.dlq\.arn)\)`,
 		issues[0].Reason,
 		"closing-edge hint must reference both nodes with kind-specific prefixes")
 }
@@ -259,9 +259,9 @@ func TestValidateNoUnionCycles_DAGNoIssue(t *testing.T) {
 	}
 	irs := []imported.ImportedResource{
 		{
-			Identity:   imported.ResourceIdentity{Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.dlq", ImportID: "x"},
-			Tier:       imported.TierImportedFlat,
-			Attributes: map[string]any{},
+			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.dlq", ImportID: "x"},
+			Tier:     imported.TierImportedFlat,
+			Attrs:    typedAttrs("aws_sqs_queue", map[string]any{}),
 		},
 	}
 	require.Empty(t, ValidateNoUnionCycles(blocks, irs))

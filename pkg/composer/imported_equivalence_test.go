@@ -2,7 +2,6 @@ package composer
 
 import (
 	"encoding/json"
-	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -14,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/luthersystems/insideout-terraform-presets/pkg/composer/imported"
-	"github.com/luthersystems/insideout-terraform-presets/pkg/composer/imported/generated"
 )
 
 var equivalenceTestOpts = EmitImportedOpts{
@@ -38,16 +36,16 @@ func topLevelBlocks(t *testing.T, body []byte) (blocks []string, attrs []string)
 	return blocks, attrs
 }
 
-// TestOpaqueNestedBlocksEmitAsBlocks pins the #942 finding: the opaque path
-// wrote a provider block as a list of objects (`versioning = [{...}]`),
-// which terraform validate rejects with "Unsupported argument ... Did you
-// mean to define a block of type "versioning"?" (checked against
-// hashicorp/aws 6.52.0). It must write blocks, as the typed path does.
-func TestOpaqueNestedBlocksEmitAsBlocks(t *testing.T) {
+// TestTypedNestedBlocksEmitAsBlocks pins that a provider block is written
+// as a block, not as a list of objects (`versioning = [{...}]`), which
+// terraform validate rejects with "Unsupported argument ... Did you mean to
+// define a block of type "versioning"?" (checked against hashicorp/aws
+// 6.52.0). The untyped path, since removed, had this bug (#942).
+func TestTypedNestedBlocksEmitAsBlocks(t *testing.T) {
 	t.Parallel()
 	body, err := emitImportedResourceBody(imported.ImportedResource{
 		Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_s3_bucket", Address: "aws_s3_bucket.b"},
-		Attributes: map[string]any{
+		Attrs: typedAttrs("aws_s3_bucket", map[string]any{
 			"bucket":     "b",
 			"versioning": []any{map[string]any{"enabled": true}},
 			"lifecycle_rule": []any{map[string]any{
@@ -57,7 +55,7 @@ func TestOpaqueNestedBlocksEmitAsBlocks(t *testing.T) {
 			}},
 			"timeouts": map[string]any{"create": "5m"},
 			"website":  []any{},
-		},
+		}),
 	})
 	require.NoError(t, err)
 	blocks, attrs := topLevelBlocks(t, body)
@@ -69,13 +67,13 @@ func TestOpaqueNestedBlocksEmitAsBlocks(t *testing.T) {
 	// Repeated blocks keep their order.
 	body, err = emitImportedResourceBody(imported.ImportedResource{
 		Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_default_network_acl", Address: "aws_default_network_acl.d"},
-		Attributes: map[string]any{
+		Attrs: typedAttrs("aws_default_network_acl", map[string]any{
 			"default_network_acl_id": "acl-1",
 			"ingress": []any{
 				map[string]any{"rule_no": 100, "action": "allow", "protocol": "-1", "from_port": 0, "to_port": 0, "cidr_block": "10.0.0.0/8"},
 				map[string]any{"rule_no": 200, "action": "deny", "protocol": "-1", "from_port": 0, "to_port": 0, "cidr_block": "0.0.0.0/0"},
 			},
-		},
+		}),
 	})
 	require.NoError(t, err)
 	blocks, _ = topLevelBlocks(t, body)
@@ -87,18 +85,21 @@ func TestOpaqueNestedBlocksEmitAsBlocks(t *testing.T) {
 	assert.Less(t, first[0], second[0], "body:\n%s", body)
 }
 
-// TestOpaqueNestedObjectAttrStaysAttr checks a nested-object ATTRIBUTE
+// TestNestedObjectAttrStaysAttr checks a nested-object ATTRIBUTE
 // (aws_security_group ingress, an SDKv2 attributes-as-blocks field the
 // provider schema lists as an attribute) is still written as a list of
-// objects. Only a schema block becomes a block.
-func TestOpaqueNestedObjectAttrStaysAttr(t *testing.T) {
+// objects. Only a schema block becomes a block. ingress is Optional+Computed,
+// so the typed path drops it unless an edit targets it; the FieldEdit keeps
+// it in the body.
+func TestNestedObjectAttrStaysAttr(t *testing.T) {
 	t.Parallel()
 	body, err := emitImportedResourceBody(imported.ImportedResource{
 		Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_security_group", Address: "aws_security_group.s"},
-		Attributes: map[string]any{
+		Attrs: typedAttrs("aws_security_group", map[string]any{
 			"name":    "s",
 			"ingress": []any{map[string]any{"from_port": 443, "to_port": 443, "protocol": "tcp"}},
-		},
+		}),
+		FieldEdits: map[string]imported.FieldEdit{"ingress": {Source: imported.SourceAgent}},
 	})
 	require.NoError(t, err)
 	blocks, attrs := topLevelBlocks(t, body)
@@ -108,20 +109,19 @@ func TestOpaqueNestedObjectAttrStaysAttr(t *testing.T) {
 
 // TestEquivalentImportedEmit_SameHCL checks order (attributes, object keys,
 // block types) and `x = null` versus absent do not count as differences,
-// and that a nested block matches across paths once the opaque path writes
-// blocks.
+// and that nested blocks compare equal.
 func TestEquivalentImportedEmit_SameHCL(t *testing.T) {
 	t.Parallel()
 	ir := imported.ImportedResource{
 		Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_s3_bucket", Address: "aws_s3_bucket.b", ImportID: "b"},
 		Tier:     imported.TierImportedFlat,
-		Attributes: map[string]any{
+		Attrs: typedAttrs("aws_s3_bucket", map[string]any{
 			"bucket":     "b",
 			"policy":     nil,
 			"tags":       map[string]any{"z": "1", "a": "2"},
 			"tags_all":   map[string]any{},
 			"versioning": []any{map[string]any{"enabled": true, "mfa_delete": false}},
-		},
+		}),
 	}
 	attrs := json.RawMessage(`{
 		"versioning":[{"mfa_delete":{"literal":false},"enabled":{"literal":true}}],
@@ -141,8 +141,8 @@ func TestEquivalentImportedEmit_SameHCL(t *testing.T) {
 func TestEquivalentImportedEmit_Differs(t *testing.T) {
 	t.Parallel()
 	ir := imported.ImportedResource{
-		Identity:   imported.ResourceIdentity{Cloud: "aws", Type: "aws_s3_bucket", Address: "aws_s3_bucket.b", ImportID: "b"},
-		Attributes: map[string]any{"bucket": "b", "versioning": []any{map[string]any{"enabled": true}}},
+		Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_s3_bucket", Address: "aws_s3_bucket.b", ImportID: "b"},
+		Attrs:    typedAttrs("aws_s3_bucket", map[string]any{"bucket": "b", "versioning": []any{map[string]any{"enabled": true}}}),
 	}
 	equal, diff, err := EquivalentImportedEmit(ir, json.RawMessage(`{"bucket":{"literal":"b"},"versioning":[{"enabled":{"literal":false}}]}`), EmitImportedOpts{})
 	require.NoError(t, err)
@@ -159,11 +159,11 @@ func TestEquivalentImportedEmit_RenderFailures(t *testing.T) {
 	t.Parallel()
 	id := imported.ResourceIdentity{Cloud: "aws", Type: "aws_s3_bucket", Address: "aws_s3_bucket.b"}
 
-	_, _, err := EquivalentImportedEmit(imported.ImportedResource{Identity: id, Attributes: map[string]any{"bucket": struct{}{}}},
+	_, _, err := EquivalentImportedEmit(imported.ImportedResource{Identity: id, Attrs: json.RawMessage(`{"bucket":"not-an-envelope"}`)},
 		json.RawMessage(`{"bucket":{"literal":"b"}}`), EmitImportedOpts{})
 	require.Error(t, err)
 
-	equal, diff, err := EquivalentImportedEmit(imported.ImportedResource{Identity: id, Attributes: map[string]any{"bucket": "b"}},
+	equal, diff, err := EquivalentImportedEmit(imported.ImportedResource{Identity: id, Attrs: typedAttrs("aws_s3_bucket", map[string]any{"bucket": "b"})},
 		json.RawMessage(`{"bucket":{"literal":5}}`), EmitImportedOpts{})
 	require.NoError(t, err)
 	assert.False(t, equal)
@@ -175,9 +175,9 @@ func TestEquivalentImportedEmit_RenderFailures(t *testing.T) {
 func TestEmitImportedResource_MatchesEmitImportedTF(t *testing.T) {
 	t.Parallel()
 	ir := imported.ImportedResource{
-		Identity:   imported.ResourceIdentity{Cloud: "aws", Type: "aws_s3_bucket", Address: "aws_s3_bucket.b", ImportID: "b"},
-		Tier:       imported.TierImportedFlat,
-		Attributes: map[string]any{"bucket": "b", "tags": map[string]any{"k": "v"}},
+		Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_s3_bucket", Address: "aws_s3_bucket.b", ImportID: "b"},
+		Tier:     imported.TierImportedFlat,
+		Attrs:    typedAttrs("aws_s3_bucket", map[string]any{"bucket": "b", "tags": map[string]any{"k": "v"}}),
 	}
 	one, err := EmitImportedResource(ir, equivalenceTestOpts)
 	require.NoError(t, err)
@@ -186,87 +186,14 @@ func TestEmitImportedResource_MatchesEmitImportedTF(t *testing.T) {
 	assert.Equal(t, strings.TrimSpace(string(all)), strings.TrimSpace(string(one)))
 }
 
-// TestEquivalentImportedEmit_EveryBlockAgrees renders one empty element of
-// every nested block of every generated model on both paths and checks the
-// composer calls them the same HCL. Before #942 the opaque path wrote each
-// of them as an invalid list-of-objects attribute.
-//
-// A type whose typed path injects a placeholder for a missing required
-// value (aws_lambda_function code, aws_key_pair public_key) gets that value
-// on both sides, so only the block is compared.
-func TestEquivalentImportedEmit_EveryBlockAgrees(t *testing.T) {
-	t.Parallel()
-	placeholderFree := map[string]string{
-		"aws_lambda_function": "filename",
-		"aws_key_pair":        "public_key",
-	}
-	for _, tfType := range generated.RegisteredTypes() {
-		goType, _, _ := generated.Lookup(tfType)
-		cloud := "aws"
-		if strings.HasPrefix(tfType, "google_") {
-			cloud = "gcp"
-		}
-		for i := 0; i < goType.NumField(); i++ {
-			parts := strings.Split(goType.Field(i).Tag.Get("tf"), ",")
-			if len(parts) < 2 {
-				continue
-			}
-			name := parts[0]
-			var opaque any = []any{map[string]any{}}
-			typedJSON := `[{}]`
-			if parts[1] == "block" {
-				opaque = map[string]any{}
-				typedJSON = `{}`
-			}
-			if goType.Field(i).Type.Kind() == reflect.Slice && parts[1] == "block" {
-				t.Fatalf("%s.%s: single block backed by a slice", tfType, name)
-			}
-			ir := imported.ImportedResource{
-				Identity:   imported.ResourceIdentity{Cloud: cloud, Type: tfType, Address: tfType + ".x"},
-				Attributes: map[string]any{name: opaque},
-			}
-			attrs := `{"` + name + `":` + typedJSON
-			if extra, ok := placeholderFree[tfType]; ok {
-				ir.Attributes[extra] = "x"
-				attrs += `,"` + extra + `":{"literal":"x"}`
-			}
-			attrs += `}`
-			equal, diff, err := EquivalentImportedEmit(ir, json.RawMessage(attrs), EmitImportedOpts{})
-			require.NoErrorf(t, err, "%s.%s", tfType, name)
-			assert.Truef(t, equal, "%s.%s: opaque and typed blocks differ:\n%s", tfType, name, diff)
-		}
-	}
-}
-
-// TestOpaqueBlockReviewCases pins the review findings on the opaque block
-// writer: a key the model does not name is dropped (as the typed decode
-// drops it), a null list element writes no block instead of an invalid
-// attribute, and an empty nested object is one empty block at every level.
-func TestOpaqueBlockReviewCases(t *testing.T) {
-	t.Parallel()
-	body, err := emitImportedResourceBody(imported.ImportedResource{
-		Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_s3_bucket", Address: "aws_s3_bucket.b"},
-		Attributes: map[string]any{
-			"bucket":     "b",
-			"versioning": []any{nil, map[string]any{"enabled": true, "not_in_model": "x"}},
-		},
-	})
-	require.NoError(t, err)
-	s := string(body)
-	assert.NotContains(t, s, "not_in_model", "a key the model lacks is an unknown argument")
-	assert.NotContains(t, s, "versioning =", "a null element must not turn the block into an attribute")
-	blocks, _ := topLevelBlocks(t, body)
-	assert.Equal(t, []string{"versioning"}, blocks)
-}
-
 // TestEmitImportedResource_EmptyCloudGetsProvenance pins that an empty
 // Identity.Cloud is filled from the type prefix before rendering, so the
 // provenance merge runs as it would in a compose.
 func TestEmitImportedResource_EmptyCloudGetsProvenance(t *testing.T) {
 	t.Parallel()
 	ir := imported.ImportedResource{
-		Identity:   imported.ResourceIdentity{Type: "aws_sqs_queue", Address: "aws_sqs_queue.q", ImportID: "https://sqs/q"},
-		Attributes: map[string]any{"name": "q"},
+		Identity: imported.ResourceIdentity{Type: "aws_sqs_queue", Address: "aws_sqs_queue.q", ImportID: "https://sqs/q"},
+		Attrs:    typedAttrs("aws_sqs_queue", map[string]any{"name": "q"}),
 	}
 	withCloud := ir
 	withCloud.Identity.Cloud = "aws"

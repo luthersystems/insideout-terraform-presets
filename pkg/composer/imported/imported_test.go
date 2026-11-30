@@ -124,14 +124,7 @@ func TestImportedResource_RoundTrip_Full(t *testing.T) {
 		Identity: fullIdentity(),
 		Tier:     TierImportedFlat,
 		Source:   SourceImporter,
-		Attributes: map[string]any{
-			"name":                       "orders-dlq",
-			"fifo_queue":                 false,
-			"visibility_timeout_seconds": float64(30),
-			"tags": map[string]any{
-				"managed_by": "external",
-			},
-		},
+		Attrs:    json.RawMessage(`{"fifo_queue":{"literal":false},"name":{"literal":"orders-dlq"},"tags":{"managed_by":{"literal":"external"}},"visibility_timeout_seconds":{"literal":30}}`),
 		FieldEdits: map[string]FieldEdit{
 			"visibility_timeout_seconds": {
 				Source:   SourceAgent,
@@ -359,4 +352,48 @@ func mustRoundTripIdenticalResource(t *testing.T, v ImportedResource) ImportedRe
 		"resource must round-trip byte-identically; first=%s second=%s",
 		first, second)
 	return got
+}
+
+// TestImportedResource_LegacyAttributesKeyIgnored pins the decode contract
+// after #921 removed the untyped Attributes field: a stored payload that
+// still carries an "attributes" key decodes without error, the key is
+// dropped, and Attrs is what the payload says. Rows persisted before the
+// removal must keep loading.
+func TestImportedResource_LegacyAttributesKeyIgnored(t *testing.T) {
+	t.Parallel()
+	const attrs = `{"name":{"literal":"orders"}}`
+	for name, doc := range map[string]string{
+		"attributes and attrs": `{
+			"identity": {"cloud": "aws", "type": "aws_sqs_queue", "address": "aws_sqs_queue.orders"},
+			"tier": "ImportedFlat",
+			"attributes": {"name": "legacy", "visibility_timeout_seconds": 30, "tags": {"k": "v"}},
+			"attrs": ` + attrs + `
+		}`,
+		"attributes only": `{
+			"identity": {"cloud": "aws", "type": "aws_sqs_queue", "address": "aws_sqs_queue.orders"},
+			"attributes": {"name": "legacy"}
+		}`,
+		"null attributes": `{
+			"identity": {"cloud": "aws", "type": "aws_sqs_queue", "address": "aws_sqs_queue.orders"},
+			"attributes": null,
+			"attrs": ` + attrs + `
+		}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var got ImportedResource
+			require.NoError(t, json.Unmarshal([]byte(doc), &got))
+			assert.Equal(t, "aws_sqs_queue.orders", got.Identity.Address)
+			var raw map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal([]byte(doc), &raw))
+			if want, ok := raw["attrs"]; ok {
+				assert.JSONEq(t, string(want), string(got.Attrs))
+			} else {
+				assert.Empty(t, got.Attrs)
+			}
+			b, err := json.Marshal(got)
+			require.NoError(t, err)
+			assert.NotContains(t, string(b), `"attributes"`, "a re-encoded row must not carry the removed key")
+		})
+	}
 }

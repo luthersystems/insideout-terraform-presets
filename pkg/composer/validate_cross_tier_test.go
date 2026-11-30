@@ -29,9 +29,9 @@ func TestValidateCrossTierWiring_DanglingModuleRefFromImported(t *testing.T) {
 
 	irs := []imported.ImportedResource{
 		{
-			Identity:   imported.ResourceIdentity{Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.dlq", ImportID: "x"},
-			Tier:       imported.TierImportedFlat,
-			Attributes: map[string]any{"redrive_policy": RawExpr{Expr: "module.absent_mod.topic_arn"}},
+			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_sqs_queue", Address: "aws_sqs_queue.dlq", ImportID: "x"},
+			Tier:     imported.TierImportedFlat,
+			Attrs:    typedAttrs("aws_sqs_queue", map[string]any{"redrive_policy": RawExpr{Expr: "module.absent_mod.topic_arn"}}),
 		},
 	}
 	issues := ValidateCrossTierWiring(nil, irs)
@@ -66,23 +66,23 @@ func TestValidateCrossTierWiring_UnwiredResourceAttr(t *testing.T) {
 
 	irs := []imported.ImportedResource{
 		{
-			Identity:   imported.ResourceIdentity{Cloud: "aws", Type: producerType, Address: producerType + ".t", ImportID: "x"},
-			Tier:       imported.TierImportedFlat,
-			Attributes: map[string]any{},
+			Identity: imported.ResourceIdentity{Cloud: "aws", Type: producerType, Address: producerType + ".t", ImportID: "x"},
+			Tier:     imported.TierImportedFlat,
+			Attrs:    typedAttrs(producerType, map[string]any{}),
 		},
 		{
 			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_lambda_function", Address: "aws_lambda_function.fn", ImportID: "x"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
-				"environment": RawExpr{Expr: producerType + ".t." + syntheticAttr},
-			},
+			Attrs: typedAttrs("aws_lambda_function", map[string]any{
+				"role": RawExpr{Expr: producerType + ".t." + syntheticAttr},
+			}),
 		},
 	}
 
 	issues := ValidateCrossTierWiring(nil, irs)
 	require.Len(t, issues, 1)
 	require.Equal(t, "unwired_resource_attr", issues[0].Code)
-	require.Equal(t, "imported.aws_lambda_function.fn.environment", issues[0].Field)
+	require.Equal(t, "imported.aws_lambda_function.fn.role", issues[0].Field)
 	require.Contains(t, issues[0].Reason, syntheticAttr)
 }
 
@@ -94,16 +94,16 @@ func TestValidateCrossTierWiring_ResolvedRefsAreSilent(t *testing.T) {
 	// generated schema for aws_dynamodb_table.
 	irs := []imported.ImportedResource{
 		{
-			Identity:   imported.ResourceIdentity{Cloud: "aws", Type: "aws_dynamodb_table", Address: "aws_dynamodb_table.t", ImportID: "x"},
-			Tier:       imported.TierImportedFlat,
-			Attributes: map[string]any{},
+			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_dynamodb_table", Address: "aws_dynamodb_table.t", ImportID: "x"},
+			Tier:     imported.TierImportedFlat,
+			Attrs:    typedAttrs("aws_dynamodb_table", map[string]any{}),
 		},
 		{
 			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_lambda_function", Address: "aws_lambda_function.fn", ImportID: "x"},
 			Tier:     imported.TierImportedFlat,
-			Attributes: map[string]any{
-				"environment": RawExpr{Expr: "aws_dynamodb_table.t.arn"},
-			},
+			Attrs: typedAttrs("aws_lambda_function", map[string]any{
+				"role": RawExpr{Expr: "aws_dynamodb_table.t.arn"},
+			}),
 		},
 	}
 
@@ -153,9 +153,9 @@ func TestValidateCrossTierWiring_DeterministicOrder(t *testing.T) {
 	// same module input triggers `dangling_resource_ref`.
 	irs := []imported.ImportedResource{
 		{
-			Identity:   imported.ResourceIdentity{Cloud: "aws", Type: "aws_dynamodb_table", Address: "aws_dynamodb_table.t", ImportID: "x"},
-			Tier:       imported.TierImportedFlat,
-			Attributes: map[string]any{},
+			Identity: imported.ResourceIdentity{Cloud: "aws", Type: "aws_dynamodb_table", Address: "aws_dynamodb_table.t", ImportID: "x"},
+			Tier:     imported.TierImportedFlat,
+			Attrs:    typedAttrs("aws_dynamodb_table", map[string]any{}),
 		},
 	}
 	blocks := []ModuleBlock{

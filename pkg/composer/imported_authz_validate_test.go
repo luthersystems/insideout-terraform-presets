@@ -142,7 +142,7 @@ func TestValidateImportedResourceAuthorization_ReimportConflictNoOpsOnNestedPath
 				Edit: policy.EditRequiresApproval,
 			})
 
-			// FieldEdit.NewValue diverges from Attributes — would trip the
+			// FieldEdit.NewValue diverges from Attrs — would trip the
 			// conflict gate if it ran. The conservative no-op behavior
 			// means NO issue surfaces (the approval is complete, the path
 			// is curated, the conflict gate skips dotted paths).
@@ -154,9 +154,9 @@ func TestValidateImportedResourceAuthorization_ReimportConflictNoOpsOnNestedPath
 					ImportID: "s",
 				},
 				Tier: imported.TierImportedFlat,
-				Attributes: map[string]any{
-					"push_config": `{"attributes":{"x-goog-version":"old"}}`,
-				},
+				Attrs: typedAttrs("google_pubsub_subscription", map[string]any{
+					"push_config": []any{map[string]any{"attributes": map[string]any{"x-goog-version": "old"}}},
+				}),
 				FieldEdits: map[string]imported.FieldEdit{
 					tc.path: {
 						Source:   imported.SourceAgent,
@@ -233,10 +233,10 @@ func TestValidateImportedResourceAuthorization_EditPolicyGates(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			// Deliberately do NOT mirror NewValue into Attributes — that
+			// Deliberately do NOT mirror NewValue into Attrs — that
 			// would let a regression in the conflict gate run after the
 			// EditPolicy gate also pass silently. The EditPolicy gate must
-			// fire before any Attributes lookup.
+			// fire before any Attrs lookup.
 			irs := []imported.ImportedResource{{
 				Identity: good,
 				Tier:     imported.TierImportedFlat,
@@ -500,9 +500,9 @@ func TestValidateImportedResourceAuthorization_ReplacementRiskApproved(t *testin
 
 func TestValidateImportedResourceAuthorization_ReimportConflict(t *testing.T) {
 	t.Parallel()
-	// FieldEdit recorded NewValue=120, but Attributes shows 30 — a re-import
+	// FieldEdit recorded NewValue=120, but Attrs shows 30 — a re-import
 	// or other writer overwrote the pending edit. This is the only test that
-	// legitimately mirrors-but-diverges Attributes vs NewValue.
+	// legitimately mirrors-but-diverges Attrs vs NewValue.
 	irs := []imported.ImportedResource{{
 		Identity: imported.ResourceIdentity{
 			Cloud:    "aws",
@@ -511,9 +511,9 @@ func TestValidateImportedResourceAuthorization_ReimportConflict(t *testing.T) {
 			ImportID: "q",
 		},
 		Tier: imported.TierImportedFlat,
-		Attributes: map[string]any{
+		Attrs: typedAttrs("aws_sqs_queue", map[string]any{
 			"visibility_timeout_seconds": 30,
-		},
+		}),
 		FieldEdits: map[string]imported.FieldEdit{
 			"visibility_timeout_seconds": {
 				Source:   imported.SourceAgent,
@@ -529,7 +529,8 @@ func TestValidateImportedResourceAuthorization_ReimportConflict(t *testing.T) {
 
 func TestValidateImportedResourceAuthorization_ReimportConflictAlignedNoIssue(t *testing.T) {
 	t.Parallel()
-	// Attributes equals NewValue — no conflict.
+	// Attrs equals NewValue — no conflict. NewValue is float64, the form a
+	// FieldEdit decoded from JSON holds and the one typed Attrs decode to.
 	irs := []imported.ImportedResource{{
 		Identity: imported.ResourceIdentity{
 			Cloud:    "aws",
@@ -538,11 +539,11 @@ func TestValidateImportedResourceAuthorization_ReimportConflictAlignedNoIssue(t 
 			ImportID: "q",
 		},
 		Tier: imported.TierImportedFlat,
-		Attributes: map[string]any{
+		Attrs: typedAttrs("aws_sqs_queue", map[string]any{
 			"visibility_timeout_seconds": 120,
-		},
+		}),
 		FieldEdits: map[string]imported.FieldEdit{
-			"visibility_timeout_seconds": {Source: imported.SourceAgent, NewValue: 120},
+			"visibility_timeout_seconds": {Source: imported.SourceAgent, NewValue: float64(120)},
 		},
 	}}
 	assert.Empty(t, ValidateImportedResourceAuthorization("aws", irs))

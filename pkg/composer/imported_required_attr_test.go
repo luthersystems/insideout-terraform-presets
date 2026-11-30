@@ -113,29 +113,6 @@ func TestValidateImportedEmitReadiness_RequiredAttrPresent(t *testing.T) {
 		"no missing-required issue expected, got: %v", issueCodes(issues))
 }
 
-// TestValidateImportedEmitReadiness_RequiredAttrViaOpaqueBag asserts the
-// required-attr presence check also reads ir.Attributes (the opaque
-// fallback bag), not just typed Attrs.
-func TestValidateImportedEmitReadiness_RequiredAttrViaOpaqueBag(t *testing.T) {
-	t.Parallel()
-	ir := imported.ImportedResource{
-		Identity: imported.ResourceIdentity{
-			Cloud:    "aws",
-			Type:     "aws_lambda_function",
-			Address:  "aws_lambda_function.opaque",
-			ImportID: "opaque-fn",
-		},
-		Tier: imported.TierImportedFlat,
-		Attributes: map[string]any{
-			"function_name": "opaque-fn",
-			"role":          "arn:aws:iam::123456789012:role/opaque",
-		},
-	}
-	issues := ValidateImportedEmitReadiness("aws", []imported.ImportedResource{ir})
-	assert.Equal(t, 0, countCode(issues, "imported_resource_missing_required_attr"),
-		"opaque-bag required attrs must satisfy the check, got: %v", issueCodes(issues))
-}
-
 // TestValidateImportedEmitReadiness_RemovedBlockExempt asserts a
 // removal-pending resource (emitted as a `removed {}` block, no resource
 // body) is NOT subjected to the required-argument check — a removed
@@ -184,8 +161,8 @@ func TestValidateImportedResources_DoesNotFlagMissingRequired(t *testing.T) {
 }
 
 // TestMissingRequiredAttrs_UnregisteredTypeFailOpen asserts the helper
-// is fail-open for types with no registered generated schema — the long
-// tail running the opaque-attr fallback must not trip the check.
+// is fail-open for types with no registered generated schema — a type
+// with no typed model must not trip the check.
 func TestMissingRequiredAttrs_UnregisteredTypeFailOpen(t *testing.T) {
 	t.Parallel()
 	ir := imported.ImportedResource{

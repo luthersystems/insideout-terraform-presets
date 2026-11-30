@@ -487,12 +487,10 @@ func TestEnrich_PopulatesAttrs(t *testing.T) {
 //  2. Carries the values the enricher set (name, location,
 //     storage_class, project, uniform_bucket_level_access, etc.).
 //  3. Emits nested blocks as block syntax (`versioning {`), not as
-//     map literals (`versioning = {`) — proves the nested-blocks-
-//     don't-emit failure mode of the opaque path is avoided.
+//     map literals (`versioning = {`).
 //
-// This is the test that justifies the issue's "use ir.Attrs not
-// ir.Attributes" architectural correction; without it a regression
-// to the opaque path would silently drop nested blocks and only
+// This is the test that justifies the enrichers writing typed ir.Attrs:
+// a regression that wrote nested blocks any other way would only
 // surface as a decision-#34 failure during live smoke.
 func TestEnrich_RoundTripThroughEmitImportedTF(t *testing.T) {
 	t.Parallel()
