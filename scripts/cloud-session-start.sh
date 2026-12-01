@@ -99,19 +99,13 @@ if [ "${CLAUDE_CODE_REMOTE:-}" = "true" ]; then
     ( cd "$ROOT" && go build ./... >/tmp/go-build-warm.log 2>&1 ) &
   fi
 
-  # Postgres: the Go backend uses pgx over raw TCP, which can't egress the proxy. If
-  # POSTGRES_URL points at Neon, auto-enable the WebSocket transport (internal/pgws) by
-  # deriving wss://<host>/v2. No-op until the pgws change is merged (it only sets an env
-  # var nothing reads yet); honored once it is. Local/prod never set this, so unaffected.
-  if [ -z "${PG_WS_PROXY_URL:-}" ] && [ -n "${CLAUDE_ENV_FILE:-}" ]; then
-    pghost=$(grep -m1 '^POSTGRES_URL=' "$CLAUDE_ENV_FILE" 2>/dev/null \
-      | sed -E "s/^POSTGRES_URL='?[a-z]+:\/\/[^@]*@([^:\/?']+).*/\1/")
-    case "$pghost" in
-      *.neon.tech)
-        printf "PG_WS_PROXY_URL='wss://%s/v2'\n" "$pghost" >> "$CLAUDE_ENV_FILE"
-        echo "[cloud-session-start] Postgres: WebSocket transport via ${pghost}/v2"
-        ;;
-    esac
+  # Postgres: a local database (ui-infrastructure#619); raw TCP to a remote one
+  # can't egress the proxy. Start it and apply the migrations in the background,
+  # after npm ci (migrate runs through tsx). `make dev` runs the same script and
+  # waits for it. Best-effort: a failure here only costs time at `make dev`.
+  if [ -x "$ROOT/scripts/local-postgres.sh" ] && [ -d "$ROOT/node_modules" ]; then
+    echo "[cloud-session-start] Postgres: starting a local database in background"
+    ( "$ROOT/scripts/local-postgres.sh" >/tmp/local-postgres.log 2>&1 ) &
   fi
 
   # Redis: raw-TCP RESP can't egress and Upstash has no proxy-traversable RESP endpoint.
