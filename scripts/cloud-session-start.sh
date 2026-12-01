@@ -103,9 +103,15 @@ if [ "${CLAUDE_CODE_REMOTE:-}" = "true" ]; then
   # can't egress the proxy. Start it and apply the migrations in the background,
   # after npm ci (migrate runs through tsx). `make dev` runs the same script and
   # waits for it. Best-effort: a failure here only costs time at `make dev`.
-  if [ -x "$ROOT/scripts/local-postgres.sh" ] && [ -d "$ROOT/node_modules" ]; then
-    echo "[cloud-session-start] Postgres: starting a local database in background"
-    ( "$ROOT/scripts/local-postgres.sh" >/tmp/local-postgres.log 2>&1 ) &
+  # Needs tsx: a failed npm ci can leave node_modules without it. setsid keeps
+  # a migration running if the hook's process group ends first. The last line
+  # of the log says whether it worked.
+  if [ -x "$ROOT/scripts/local-postgres.sh" ] && [ -x "$ROOT/node_modules/.bin/tsx" ]; then
+    echo "[cloud-session-start] Postgres: starting a local database in background (log: /tmp/local-postgres.log)"
+    setsid bash -c '"$1" >/tmp/local-postgres.log 2>&1 \
+      && echo "[cloud-session-start] local Postgres ready" >>/tmp/local-postgres.log \
+      || echo "[cloud-session-start] local Postgres FAILED; see above, or run scripts/local-postgres.sh" >>/tmp/local-postgres.log' \
+      _ "$ROOT/scripts/local-postgres.sh" </dev/null >/dev/null 2>&1 &
   fi
 
   # Redis: raw-TCP RESP can't egress and Upstash has no proxy-traversable RESP endpoint.
