@@ -99,19 +99,19 @@ if [ "${CLAUDE_CODE_REMOTE:-}" = "true" ]; then
     ( cd "$ROOT" && go build ./... >/tmp/go-build-warm.log 2>&1 ) &
   fi
 
-  # Postgres: the Go backend uses pgx over raw TCP, which can't egress the proxy. If
-  # POSTGRES_URL points at Neon, auto-enable the WebSocket transport (internal/pgws) by
-  # deriving wss://<host>/v2. No-op until the pgws change is merged (it only sets an env
-  # var nothing reads yet); honored once it is. Local/prod never set this, so unaffected.
-  if [ -z "${PG_WS_PROXY_URL:-}" ] && [ -n "${CLAUDE_ENV_FILE:-}" ]; then
-    pghost=$(grep -m1 '^POSTGRES_URL=' "$CLAUDE_ENV_FILE" 2>/dev/null \
-      | sed -E "s/^POSTGRES_URL='?[a-z]+:\/\/[^@]*@([^:\/?']+).*/\1/")
-    case "$pghost" in
-      *.neon.tech)
-        printf "PG_WS_PROXY_URL='wss://%s/v2'\n" "$pghost" >> "$CLAUDE_ENV_FILE"
-        echo "[cloud-session-start] Postgres: WebSocket transport via ${pghost}/v2"
-        ;;
-    esac
+  # Postgres: a local database (ui-infrastructure#619); raw TCP to a remote one
+  # can't egress the proxy. Start it and apply the migrations in the background,
+  # after npm ci (migrate runs through tsx). `make dev` runs the same script and
+  # waits for it. Best-effort: a failure here only costs time at `make dev`.
+  # Needs tsx: a failed npm ci can leave node_modules without it. setsid keeps
+  # a migration running if the hook's process group ends first. The last line
+  # of the log says whether it worked.
+  if [ -x "$ROOT/scripts/local-postgres.sh" ] && [ -x "$ROOT/node_modules/.bin/tsx" ]; then
+    echo "[cloud-session-start] Postgres: starting a local database in background (log: /tmp/local-postgres.log)"
+    setsid bash -c '"$1" >/tmp/local-postgres.log 2>&1 \
+      && echo "[cloud-session-start] local Postgres ready" >>/tmp/local-postgres.log \
+      || echo "[cloud-session-start] local Postgres FAILED; see above, or run scripts/local-postgres.sh" >>/tmp/local-postgres.log' \
+      _ "$ROOT/scripts/local-postgres.sh" </dev/null >/dev/null 2>&1 &
   fi
 
   # Redis: raw-TCP RESP can't egress and Upstash has no proxy-traversable RESP endpoint.
